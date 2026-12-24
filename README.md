@@ -30,7 +30,7 @@ Fans on a motherboard header can't tell the board how many LEDs they have, so yo
 3. Set the LED count of each. The entry blinks while you change it, so raise the number until the whole fan blinks.
 4. If red shows up as green, change RGB to GRB.
 
-![Devices](docs/devices.png)
+![Devices](docs/fan-setup.png)
 
 ## Hardware
 
