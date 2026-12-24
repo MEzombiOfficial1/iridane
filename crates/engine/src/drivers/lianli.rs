@@ -1,7 +1,7 @@
 use super::{text, Candidate};
 use crate::device::{Driver, Found, Kind, Outcome, Rgb, Zone};
 use hidapi::{DeviceInfo, HidDevice};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PRODUCTS: [(u16, &str); 3] = [(0xa103, "Uni Hub SL V2"), (0xa104, "Uni Hub AL V2"), (0xa105, "Uni Hub SL V2")];
 const PER_FAN: usize = 16;
@@ -11,6 +11,7 @@ const POWER: u32 = 460;
 struct LianLi {
     device: HidDevice,
     last: Vec<Vec<Rgb>>,
+    fresh: Option<Instant>,
 }
 
 pub fn matches(info: &DeviceInfo) -> bool {
@@ -20,7 +21,7 @@ pub fn matches(info: &DeviceInfo) -> bool {
 pub fn open(candidate: Candidate) -> Outcome<Option<Found>> {
     let Candidate { device, info } = candidate;
     let Some(&(_, name)) = PRODUCTS.iter().find(|p| p.0 == info.product_id()) else { return Ok(None) };
-    Ok(Some(Found { id: String::new(), name: format!("Lian Li {name}"), kind: Kind::Hub, driver: Box::new(LianLi { device, last: vec![] }) }))
+    Ok(Some(Found { id: String::new(), name: format!("Lian Li {name}"), kind: Kind::Hub, driver: Box::new(LianLi { device, last: vec![], fresh: None }) }))
 }
 
 fn safe(color: Rgb) -> Rgb {
@@ -44,11 +45,19 @@ impl Driver for LianLi {
         (1..=4).map(|n| Zone::header(format!("Port {n}"), PER_FAN * FANS)).collect()
     }
 
+    fn fills(&self) -> bool {
+        false
+    }
+
     fn gap(&self) -> Duration {
         Duration::from_millis(66)
     }
 
     fn write(&mut self, colors: &[Vec<Rgb>]) -> Outcome {
+        if self.fresh.is_none_or(|at| at.elapsed() > Duration::from_secs(2)) {
+            self.last.clear();
+            self.fresh = Some(Instant::now());
+        }
         for (channel, colors) in colors.iter().enumerate() {
             if self.last.get(channel) == Some(colors) {
                 continue;

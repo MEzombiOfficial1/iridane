@@ -1,6 +1,7 @@
 use crate::config::Look;
 use crate::device::{Rgb, Shape};
 use crate::games::Match;
+use crate::picture;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 
@@ -35,6 +36,18 @@ pub enum Effect {
     Meter,
     Load,
     Off,
+    Ocean,
+    Lava,
+    Police,
+    Candle,
+    Confetti,
+    Pinwheel,
+    Daylight,
+    Picture,
+    Paint,
+    Memory,
+    Graphics,
+    Heat,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -45,7 +58,7 @@ pub enum Family {
 }
 
 impl Effect {
-    pub const ALL: [(Self, &'static str, Family); 24] = [
+    pub const ALL: [(Self, &'static str, Family); 36] = [
         (Self::Static, "Static", Family::Calm),
         (Self::Gradient, "Gradient", Family::Calm),
         (Self::Breathe, "Breathe", Family::Calm),
@@ -53,6 +66,11 @@ impl Effect {
         (Self::Aurora, "Aurora", Family::Calm),
         (Self::Plasma, "Plasma", Family::Calm),
         (Self::Twinkle, "Twinkle", Family::Calm),
+        (Self::Ocean, "Ocean", Family::Calm),
+        (Self::Lava, "Lava", Family::Calm),
+        (Self::Candle, "Candle", Family::Calm),
+        (Self::Daylight, "Daylight", Family::Calm),
+        (Self::Paint, "Paint", Family::Calm),
         (Self::Off, "Off", Family::Calm),
         (Self::Rainbow, "Rainbow", Family::Motion),
         (Self::Wave, "Wave", Family::Motion),
@@ -65,11 +83,18 @@ impl Effect {
         (Self::Fire, "Fire", Family::Motion),
         (Self::Heartbeat, "Heartbeat", Family::Motion),
         (Self::Storm, "Storm", Family::Motion),
+        (Self::Pinwheel, "Pinwheel", Family::Motion),
+        (Self::Confetti, "Confetti", Family::Motion),
+        (Self::Police, "Police", Family::Motion),
+        (Self::Picture, "Picture", Family::Motion),
         (Self::Screen, "Screen", Family::Live),
         (Self::Spectrum, "Spectrum", Family::Live),
         (Self::Beat, "Beat", Family::Live),
         (Self::Meter, "Meter", Family::Live),
         (Self::Load, "CPU load", Family::Live),
+        (Self::Memory, "Memory", Family::Live),
+        (Self::Graphics, "GPU load", Family::Live),
+        (Self::Heat, "GPU heat", Family::Live),
     ];
 
     pub fn name(self) -> &'static str {
@@ -89,7 +114,11 @@ impl Effect {
             Self::Aurora => &[0x19f5a1, 0x1ac8ff, 0x8b3dff],
             Self::Storm => &[0x0b1f5c, 0xcfe4ff],
             Self::Rain => &[0x1fb6ff, 0x0a2a66],
-            Self::Load => &[0x22d3ee, 0x34d399, 0xfbbf24, 0xff2d2d],
+            Self::Ocean => &[0x001a4d, 0x0077b6, 0x48f0e0],
+            Self::Lava => &[0x3a0000, 0xff2200, 0xffa500],
+            Self::Police => &[0xff0018, 0x0030ff],
+            Self::Candle => &[0xff7a1a],
+            Self::Load | Self::Memory | Self::Graphics | Self::Heat => &[0x22d3ee, 0x34d399, 0xfbbf24, 0xff2d2d],
             Self::Spectrum | Self::Meter => &[0x22d3ee, 0x6366f1, 0xf43f5e],
             Self::Beat | Self::Comet | Self::Spin => &[0x22d3ee, 0xe879f9],
             _ => &[0x38bdf8, 0x8b5cf6, 0xf43f5e],
@@ -98,11 +127,11 @@ impl Effect {
     }
 
     pub fn colored(self) -> bool {
-        !matches!(self, Self::Cycle | Self::Rainbow | Self::Screen | Self::Off)
+        !matches!(self, Self::Cycle | Self::Rainbow | Self::Screen | Self::Off | Self::Daylight | Self::Picture)
     }
 
     pub fn moving(self) -> bool {
-        !matches!(self, Self::Static | Self::Gradient | Self::Off)
+        !matches!(self, Self::Static | Self::Gradient | Self::Off | Self::Paint | Self::Daylight | Self::Load | Self::Memory | Self::Graphics | Self::Heat)
     }
 
     pub fn timed(self) -> bool {
@@ -110,7 +139,11 @@ impl Effect {
     }
 
     pub fn sized(self) -> bool {
-        matches!(self, Self::Gradient | Self::Rainbow | Self::Wave | Self::Spin | Self::Comet | Self::Chase | Self::Scanner | Self::Ripple | Self::Twinkle | Self::Rain | Self::Fire | Self::Aurora | Self::Plasma)
+        matches!(self, Self::Gradient | Self::Rainbow | Self::Wave | Self::Spin | Self::Comet | Self::Chase | Self::Scanner | Self::Ripple | Self::Twinkle | Self::Rain | Self::Fire | Self::Aurora | Self::Plasma | Self::Ocean | Self::Lava | Self::Confetti | Self::Pinwheel)
+    }
+
+    pub fn aimed(self) -> bool {
+        matches!(self, Self::Gradient | Self::Rainbow | Self::Wave | Self::Spin | Self::Comet | Self::Chase | Self::Scanner | Self::Aurora | Self::Ocean | Self::Fire | Self::Spectrum | Self::Meter)
     }
 }
 
@@ -121,12 +154,16 @@ pub struct Senses {
     pub level: f32,
     pub bass: f32,
     pub load: f32,
+    pub memory: f32,
+    pub graphics: f32,
+    pub heat: f32,
+    pub hour: f32,
     pub game: Option<Match>,
 }
 
 impl Default for Senses {
     fn default() -> Self {
-        Self { screen: vec![[0.; 3]; WIDE * HIGH], bands: [0.; BANDS], level: 0., bass: 0., load: 0., game: None }
+        Self { screen: vec![[0.; 3]; WIDE * HIGH], bands: [0.; BANDS], level: 0., bass: 0., load: 0., memory: 0., graphics: 0., heat: 0., hour: 12., game: None }
     }
 }
 
@@ -193,7 +230,14 @@ pub struct Stage<'a> {
     pub leds: usize,
 }
 
-fn screen(senses: &Senses, spot: Spot, index: usize) -> Rgb {
+fn daylight(hour: f32) -> Rgb {
+    const DAY: [(f32, u32); 9] = [(0., 0x2a0e02), (5., 0x401503), (6.5, 0xff7a2e), (8.5, 0xffc48a), (12., 0xfff4ea), (16., 0xffe2c0), (19., 0xff8a3c), (21.5, 0x8a3408), (24., 0x2a0e02)];
+    let next = DAY.iter().position(|d| d.0 > hour).unwrap_or(DAY.len() - 1).max(1);
+    let (from, to) = (DAY[next - 1], DAY[next]);
+    Rgb::hex(from.1).mix(Rgb::hex(to.1), (hour - from.0) / (to.0 - from.0))
+}
+
+fn sample(cells: &[[f32; 3]], spot: Spot, index: usize) -> Rgb {
     let (x, y) = if spot.round || (spot.y - 0.5).abs() > 0.001 { (spot.x, spot.y) } else { (spot.along, if index % 2 == 0 { 0.8 } else { 0.2 }) };
     let (column, row) = ((x * (WIDE - 1) as f32).round() as usize, (y * (HIGH - 1) as f32).round() as usize);
     let mut sum = [0.; 3];
@@ -202,7 +246,7 @@ fn screen(senses: &Senses, spot: Spot, index: usize) -> Rgb {
         for dx in 0..5 {
             let (at, down) = (column + dx, row + dy);
             if at >= 2 && down >= 2 && at - 2 < WIDE && down - 2 < HIGH {
-                let cell = senses.screen[(down - 2) * WIDE + at - 2];
+                let cell = cells[(down - 2) * WIDE + at - 2];
                 (0..3).for_each(|c| sum[c] += cell[c]);
                 weight += 1.;
             }
@@ -319,7 +363,7 @@ fn paint_one(look: &Look, stage: &Stage, spot: Spot, number: usize) -> Rgb {
             let flash = if strike { (-age * 9.).exp() * (0.6 + 0.4 * (age * 60.).sin().abs()) } else { 0. };
             first.scale(0.25 + 0.2 * noise(chain * 3., (beat % 4096.) as f32)).mix(second, flash)
         }
-        Effect::Screen => screen(senses, spot, stage.index),
+        Effect::Screen => sample(&senses.screen, spot, stage.index),
         Effect::Spectrum => {
             let place = chain.rem_euclid(1.);
             let mirrored = if spot.round { 1. - (local * 2. - 1.).abs() } else { place };
@@ -339,6 +383,48 @@ fn paint_one(look: &Look, stage: &Stage, spot: Spot, number: usize) -> Rgb {
             blend(colors, place, false).scale(0.03 + 0.97 * ((senses.level - place) * stage.leds as f32 * 0.5 + 0.5).clamp(0., 1.))
         }
         Effect::Load => blend(colors, senses.load, false),
+        Effect::Memory => blend(colors, senses.memory, false),
+        Effect::Graphics => blend(colors, senses.graphics, false),
+        Effect::Heat => blend(colors, (senses.heat - 35.) / 50., false),
+        Effect::Daylight => daylight(senses.hour),
+        Effect::Paint => look.pixels.get(number).copied().unwrap_or(Rgb::BLACK),
+        Effect::Picture => Rgb::BLACK,
+        Effect::Ocean => {
+            let time = (clock * 1.5 % 4096.) as f32;
+            let wide = 1.5 + (1. - size) * 4.;
+            let swell = noise(chain * wide + time, spot.y * 1.5 - time * 0.4) * 0.6 + noise(chain * wide * 2.3 - time * 0.8, time * 0.6 + 90.) * 0.4;
+            blend(colors, (swell - 0.5) * 1.7 + 0.5, false)
+        }
+        Effect::Lava => {
+            let time = (clock * 0.8 % 4096.) as f32;
+            let wide = 1.2 + (1. - size) * 3.5;
+            let blob = noise(spot.x * wide + shift * 7., spot.y * wide - time) * 0.7 + noise(spot.x * wide * 1.7 + 30., spot.y * wide * 1.7 - time * 1.6) * 0.3;
+            let heat = ((blob - 0.32) * 2.4).clamp(0., 1.);
+            blend(colors, heat * heat * (3. - 2. * heat), false)
+        }
+        Effect::Police => {
+            let beat = (clock * 1.6).fract() as f32;
+            let side = if spot.round { spot.x > 0.5 } else { chain > 0.5 };
+            let part = if side { beat } else { (beat + 0.5).fract() };
+            let blink = part < 0.5 && (part * 6.).fract() < 0.55;
+            if side { second } else { first }.scale(if blink { 1. } else { 0.03 })
+        }
+        Effect::Candle => {
+            let time = (clock * 9. % 4096.) as f32;
+            let flicker = noise(time, stage.index as f32 * 17.) * 0.6 + noise(time * 2.7, stage.index as f32 * 17. + 5.) * 0.4;
+            first.scale(0.45 + 0.55 * flicker * (0.85 + 0.15 * noise(time, spot.along * 3. + 60.)))
+        }
+        Effect::Confetti => {
+            let phase = clock * 5. + hash(seed, 5) as f64 * 30.;
+            let cycle = phase.floor() as i32;
+            let light = if hash(seed, cycle) < 0.12 + size * 0.45 { (1. - phase.fract() as f32).powi(2) } else { 0. };
+            blend(colors, hash(cycle, seed + 9), true).scale(light)
+        }
+        Effect::Pinwheel => {
+            let angle = (spot.y - 0.5).atan2(spot.x - 0.5) / TAU;
+            let arms = 1. + ((1. - size) * 4.).round();
+            blend(colors, angle * arms - turn * 3. + shift, true)
+        }
     }
 }
 
@@ -361,10 +447,14 @@ fn game(state: &Match, spot: Spot, time: f64) -> Rgb {
 }
 
 pub fn paint(look: &Look, stage: &Stage, spots: &[Spot], out: &mut [Rgb]) {
+    let frame = (look.effect == Effect::Picture).then(|| picture::frame(&look.file, stage.time * (0.2 + look.speed as f64 * 2.))).flatten();
     for (number, (spot, color)) in spots.iter().zip(out).enumerate() {
         *color = match &stage.senses.game {
             Some(state) => game(state, *spot, stage.time),
-            None => paint_one(look, stage, *spot, number),
+            None => match &frame {
+                Some(frame) => sample(frame, *spot, stage.index),
+                None => paint_one(look, stage, *spot, number),
+            },
         }
         .scale(look.brightness);
     }
@@ -394,7 +484,7 @@ mod tests {
                             brightest = out.iter().map(|c| c.0.max(c.1).max(c.2)).fold(brightest, u8::max);
                         }
                     }
-                    assert_eq!(brightest > 60, effect != Effect::Off, "{name} {brightest}");
+                    assert_eq!(brightest > 60, !matches!(effect, Effect::Off | Effect::Paint | Effect::Picture), "{name} {brightest}");
                 }
             }
         }
@@ -403,7 +493,7 @@ mod tests {
     #[test]
     fn moving_effects_have_no_jumps() {
         let senses = Senses::default();
-        for effect in [Effect::Rainbow, Effect::Wave, Effect::Breathe, Effect::Cycle, Effect::Aurora, Effect::Plasma, Effect::Fire, Effect::Scanner] {
+        for effect in [Effect::Rainbow, Effect::Wave, Effect::Breathe, Effect::Cycle, Effect::Aurora, Effect::Plasma, Effect::Fire, Effect::Scanner, Effect::Ocean, Effect::Lava, Effect::Pinwheel, Effect::Candle] {
             let look = Look { effect, colors: effect.palette(), ..Default::default() };
             let spots = spots(&Shape::Ring, 16);
             let mut last: Option<Vec<Rgb>> = None;

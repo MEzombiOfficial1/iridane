@@ -15,11 +15,21 @@ pub struct Look {
     pub brightness: f32,
     pub reverse: bool,
     pub linked: bool,
+    #[serde(skip_serializing_if = "zero")]
+    pub angle: f32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pixels: Vec<Rgb>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub file: String,
+}
+
+fn zero(value: &f32) -> bool {
+    *value == 0.
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Self { effect: Effect::Rainbow, colors: Effect::Rainbow.palette(), speed: 0.4, size: 0.5, brightness: 1., reverse: false, linked: true }
+        Self { effect: Effect::Rainbow, colors: Effect::Rainbow.palette(), speed: 0.4, size: 0.5, brightness: 1., reverse: false, linked: true, angle: 0., pixels: vec![], file: String::new() }
     }
 }
 
@@ -34,6 +44,23 @@ pub enum PartKind {
 pub struct Part {
     pub kind: PartKind,
     pub leds: usize,
+    #[serde(default)]
+    pub turn: usize,
+    #[serde(default)]
+    pub flip: bool,
+    #[serde(default)]
+    pub order: Option<Order>,
+}
+
+impl Part {
+    pub fn new(kind: PartKind, leds: usize) -> Self {
+        Self { kind, leds, turn: 0, flip: false, order: None }
+    }
+
+    pub fn wire(&self, led: usize, count: usize) -> usize {
+        let at = if self.kind == PartKind::Strip { led } else { (led + self.turn) % count };
+        if self.flip { count - 1 - at } else { at }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -45,7 +72,7 @@ pub struct Header {
 
 impl Default for Header {
     fn default() -> Self {
-        Self { parts: vec![Part { kind: PartKind::Strip, leds: 40 }], order: Order::Rgb }
+        Self { parts: vec![Part::new(PartKind::Strip, 40)], order: Order::Rgb }
     }
 }
 
@@ -87,6 +114,119 @@ pub struct Rule {
     pub profile: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preset {
+    pub name: String,
+    pub look: Look,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tune {
+    pub red: f32,
+    pub green: f32,
+    pub blue: f32,
+    pub level: f32,
+}
+
+impl Default for Tune {
+    fn default() -> Self {
+        Self { red: 1., green: 1., blue: 1., level: 1. }
+    }
+}
+
+impl Tune {
+    pub fn apply(&self, c: Rgb) -> Rgb {
+        let part = |v: u8, by: f32| (v as f32 * by * self.level).round().clamp(0., 255.) as u8;
+        Rgb(part(c.0, self.red), part(c.1, self.green), part(c.2, self.blue))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Place {
+    pub x: f32,
+    pub y: f32,
+    pub scale: f32,
+    pub turn: f32,
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Self { x: 0., y: 0., scale: 1., turn: 0. }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    pub on: bool,
+    pub places: BTreeMap<String, Place>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Playlist {
+    pub on: bool,
+    pub shuffle: bool,
+    pub minutes: u32,
+    pub profiles: Vec<String>,
+}
+
+impl Default for Playlist {
+    fn default() -> Self {
+        Self { on: false, shuffle: false, minutes: 10, profiles: vec![] }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rest {
+    pub idle: bool,
+    pub minutes: u32,
+    pub locked: bool,
+    pub display: bool,
+}
+
+impl Default for Rest {
+    fn default() -> Self {
+        Self { idle: false, minutes: 10, locked: false, display: true }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Trigger {
+    Hotkey { mods: u32, key: u32 },
+    Time(u32),
+    Opened(String),
+    Closed(String),
+    Idle(u32),
+    Back,
+    Locked,
+    Unlocked,
+    Woke,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Action {
+    Profile(String),
+    Next,
+    Previous,
+    Toggle,
+    On,
+    Off,
+    Brightness(u32),
+    Open(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Routine {
+    pub on: bool,
+    pub when: Trigger,
+    pub then: Action,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bridge {
@@ -112,11 +252,12 @@ pub struct Interface {
     pub volume: f32,
     pub tray: bool,
     pub updates: bool,
+    pub calm: bool,
 }
 
 impl Default for Interface {
     fn default() -> Self {
-        Self { theme: "dark".into(), accent: None, scale: 1., fps: 0, reduced: false, sound: false, volume: 0.5, tray: true, updates: true }
+        Self { theme: "dark".into(), accent: None, scale: 1., fps: 0, reduced: false, sound: false, volume: 0.5, tray: true, updates: true, calm: true }
     }
 }
 
@@ -136,6 +277,13 @@ pub struct Config {
     pub openrgb: Bridge,
     pub wled: Vec<String>,
     pub interface: Interface,
+    pub presets: Vec<Preset>,
+    pub names: BTreeMap<String, String>,
+    pub tunes: BTreeMap<String, Tune>,
+    pub layout: Layout,
+    pub playlist: Playlist,
+    pub rest: Rest,
+    pub routines: Vec<Routine>,
 }
 
 impl Default for Config {
@@ -154,6 +302,13 @@ impl Default for Config {
             openrgb: Bridge::default(),
             wled: vec![],
             interface: Interface::default(),
+            presets: vec![],
+            names: BTreeMap::new(),
+            tunes: BTreeMap::new(),
+            layout: Layout::default(),
+            playlist: Playlist::default(),
+            rest: Rest::default(),
+            routines: vec![],
         }
     }
 }
@@ -206,6 +361,23 @@ impl Config {
         std::fs::rename(fresh, folder.join("settings.json"))
     }
 
+    pub fn step(&mut self, by: isize) {
+        self.active = (self.active as isize + by).rem_euclid(self.profiles.len() as isize) as usize;
+    }
+
+    pub fn perform(&mut self, action: &Action) {
+        match action {
+            Action::Profile(name) => self.active = self.profiles.iter().position(|p| p.name.eq_ignore_ascii_case(name)).unwrap_or(self.active),
+            Action::Next => self.step(1),
+            Action::Previous => self.step(-1),
+            Action::Toggle => self.on = !self.on,
+            Action::On => self.on = true,
+            Action::Off => self.on = false,
+            Action::Brightness(percent) => self.brightness = (*percent).min(100) as f32 / 100.,
+            Action::Open(_) => {}
+        }
+    }
+
     pub fn profile(&self) -> &Profile {
         &self.profiles[self.active]
     }
@@ -230,9 +402,44 @@ mod tests {
         let folder = place("saved");
         let mut config = Config::default();
         config.profile_mut().own.insert("a|0|1".into(), Look { effect: Effect::Comet, ..Default::default() });
-        config.headers.insert("a|0".into(), Header { parts: vec![Part { kind: PartKind::Fan, leds: 8 }; 3], order: Order::Grb });
+        config.headers.insert("a|0".into(), Header { parts: vec![Part { turn: 2, flip: true, ..Part::new(PartKind::Fan, 8) }; 3], order: Order::Grb });
         config.save(&folder).unwrap();
         assert_eq!(Config::load(&folder), config);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn wiring_covers_every_led_once() {
+        for kind in [PartKind::Fan, PartKind::Strip] {
+            for (turn, flip) in [(0, false), (3, false), (0, true), (5, true), (11, true)] {
+                let part = Part { turn, flip, ..Part::new(kind, 8) };
+                let mut seen: Vec<usize> = (0..8).map(|i| part.wire(i, 8)).collect();
+                seen.sort();
+                assert_eq!(seen, (0..8).collect::<Vec<_>>());
+            }
+        }
+    }
+
+    #[test]
+    fn actions_change_what_they_name() {
+        let mut config = Config { profiles: ["A", "B", "C"].map(|n| Profile { name: n.into(), ..Default::default() }).to_vec(), ..Default::default() };
+        config.perform(&Action::Previous);
+        assert_eq!(config.active, 2);
+        config.perform(&Action::Profile("b".into()));
+        config.perform(&Action::Profile("missing".into()));
+        assert_eq!(config.active, 1);
+        config.perform(&Action::Brightness(250));
+        config.perform(&Action::Toggle);
+        assert_eq!((config.brightness, config.on), (1., false));
+    }
+
+    #[test]
+    fn settings_from_the_first_release_still_load() {
+        let folder = place("old");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("settings.json"), r#"{"profiles":[{"name":"Main","base":{"effect":"Wave","colors":[[1,2,3]],"speed":0.4,"size":0.5,"brightness":1.0,"reverse":false,"linked":true},"own":{}}],"headers":{"a|0":{"parts":[{"kind":"Fan","leds":8}],"order":"Grb"}}}"#).unwrap();
+        let config = Config::load(&folder);
+        assert_eq!((config.profile().base.effect, config.headers["a|0"].parts[0]), (Effect::Wave, Part::new(PartKind::Fan, 8)));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

@@ -1,11 +1,9 @@
 use crate::draw::{band, between, color};
 use crate::glass::{button, segmented, slider, switch, Kind};
 use crate::look::{card, row, small, title};
-use crate::{icons, App};
+use crate::App;
 use eframe::egui::*;
-use lights::config::Rule;
 use lights::effects::{Effect, HIGH, WIDE};
-use lights::system;
 
 impl App {
     fn begin(&mut self, ui: &mut Ui, name: &str, effect: Effect) {
@@ -69,7 +67,32 @@ impl App {
                 });
             }
         });
-        card(ui, c, |ui| self.rules(ui));
+        card(ui, c, |ui| {
+            title(ui, "System");
+            ui.add_space(4.);
+            let senses = &self.senses;
+            let cards = [
+                ("CPU load", senses.load, format!("{:.0}%", senses.load * 100.), Effect::Load),
+                ("Memory", senses.memory, format!("{:.0}%", senses.memory * 100.), Effect::Memory),
+                ("GPU load", senses.graphics, format!("{:.0}%", senses.graphics * 100.), Effect::Graphics),
+                ("GPU heat", (senses.heat - 35.) / 50., format!("{:.0} °C", senses.heat), Effect::Heat),
+            ];
+            let known = senses.heat > 1.;
+            for (name, level, text, effect) in cards.into_iter().filter(|e| known || !matches!(e.3, Effect::Graphics | Effect::Heat)) {
+                row(ui, name, |ui| {
+                    if self.uses(effect) {
+                        ui.label(RichText::new("On").size(13.).color(c.live));
+                    } else if button(ui, "Use", Kind::Plain).clicked() {
+                        self.use_effect(effect);
+                    }
+                    let (r, _) = ui.allocate_exact_size(vec2(150., 8.), Sense::hover());
+                    ui.painter().rect_filled(r, 4, c.hover);
+                    let tint = color(between(&Effect::Load.palette(), level, false));
+                    ui.painter().rect_filled(r.with_max_x(r.min.x + r.width() * level.clamp(0.04, 1.)), 4, tint);
+                    ui.label(small(text, c));
+                });
+            }
+        });
     }
 
     fn picture(&self, ui: &mut Ui) {
@@ -105,64 +128,6 @@ impl App {
             let bar = Rect::from_min_max(pos2(r.min.x + step * i as f32 + 2.5, r.max.y - 6. - high), pos2(r.min.x + step * (i + 1) as f32 - 2.5, r.max.y - 6.));
             let tint = color(between(&palette, i as f32 / (count - 1) as f32, false));
             band(ui.painter(), bar, 5., |_| tint.gamma_multiply(0.35 + 0.65 * value));
-        }
-    }
-
-    fn rules(&mut self, ui: &mut Ui) {
-        let c = self.colors;
-        ui.horizontal(|ui| {
-            title(ui, "Profile per program");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.menu_button("Add", |ui| {
-                    crate::motion::entrance(ui);
-                    ui.set_min_width(200.);
-                    let id = Id::new("programs");
-                    let list = ui.data(|d| d.get_temp::<Vec<String>>(id)).unwrap_or_else(|| {
-                        let mut list: Vec<String> = system::windows();
-                        list.sort();
-                        list.dedup();
-                        list
-                    });
-                    ui.data_mut(|d| d.insert_temp(id, list.clone()));
-                    let mut picked = None;
-                    ScrollArea::vertical().max_height(260.).show(ui, |ui| {
-                        for program in list.iter().filter(|p| !self.config.rules.iter().any(|r| r.program == **p)) {
-                            if ui.button(program).clicked() {
-                                picked = Some(program.clone());
-                            }
-                        }
-                    });
-                    ui.separator();
-                    if ui.button("Browse").clicked() {
-                        picked = rfd::FileDialog::new().add_filter("Program", &["exe"]).pick_file().and_then(|f| f.file_name().map(|n| n.to_string_lossy().to_lowercase()));
-                        ui.close();
-                    }
-                    if let Some(program) = picked {
-                        self.config.rules.push(Rule { program, profile: self.config.profile().name.clone() });
-                        ui.data_mut(|d| d.remove::<Vec<String>>(id));
-                        ui.close();
-                    }
-                });
-            });
-        });
-        let names: Vec<String> = self.config.profiles.iter().map(|p| p.name.clone()).collect();
-        let mut gone = None;
-        for (at, rule) in self.config.rules.iter_mut().enumerate() {
-            ui.push_id(at, |ui| {
-                row(ui, &rule.program, |ui| {
-                    if icons::button(ui, "X", "Remove", 14., c.dim).clicked() {
-                        gone = Some(at);
-                    }
-                    ComboBox::from_id_salt("profile").selected_text(&rule.profile).width(150.).show_ui(ui, |ui| {
-                        for name in &names {
-                            ui.selectable_value(&mut rule.profile, name.clone(), name);
-                        }
-                    });
-                });
-            });
-        }
-        if let Some(at) = gone {
-            self.config.rules.remove(at);
         }
     }
 }

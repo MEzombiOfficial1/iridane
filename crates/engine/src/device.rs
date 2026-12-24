@@ -136,6 +136,9 @@ pub trait Driver: Send {
     fn zones(&self) -> Vec<Zone>;
     fn write(&mut self, colors: &[Vec<Rgb>]) -> Outcome;
     fn release(&mut self) {}
+    fn fills(&self) -> bool {
+        true
+    }
     fn gap(&self) -> Duration {
         Duration::from_millis(16)
     }

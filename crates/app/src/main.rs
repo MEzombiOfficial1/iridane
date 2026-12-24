@@ -1,6 +1,8 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod automation;
 mod bounds;
+mod butler;
 mod chrome;
 mod devices;
 mod drag;
@@ -10,6 +12,7 @@ mod icon_data;
 mod icons;
 mod instance;
 mod lights_page;
+mod layout;
 mod look;
 mod motion;
 mod pace;
@@ -20,20 +23,18 @@ mod sound;
 mod state;
 mod sync;
 mod tray;
+mod updates;
 
 use eframe::egui::*;
 use lights::config::{folder, Config, Look};
 use lights::effects::{Family, Senses};
 use lights::engine::Status;
 use lights::plan::{plan, Device, Target};
-use lights::update::{self, Update};
 use lights::Rgb;
 use look::Colors;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use state::Desk;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::Duration;
 use windows::Win32::Foundation::{BOOL, HWND};
@@ -43,19 +44,11 @@ use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Lights,
+    Layout,
     Sync,
+    Automation,
     Devices,
     Settings,
-}
-
-enum Fresh {
-    Idle,
-    Checking,
-    Current,
-    Found(Update),
-    Loading(f32),
-    Ready(PathBuf),
-    Failed,
 }
 
 struct Toast {
@@ -75,6 +68,10 @@ pub struct App {
     planned: Option<(Config, usize)>,
     selected: BTreeSet<String>,
     family: Family,
+    saved: bool,
+    search: String,
+    brush: usize,
+    capture: Option<usize>,
     picker: Option<picker::Picker>,
     naming: Option<(usize, String)>,
     address: String,
@@ -85,8 +82,8 @@ pub struct App {
     colors: Colors,
     light: bool,
     toast: Option<Toast>,
-    fresh: Fresh,
-    news: (Sender<Fresh>, Receiver<Fresh>),
+    fresh: updates::Fresh,
+    focused: bool,
     bounds: bounds::Bounds,
     pace: pace::Pace,
     window: isize,
@@ -123,6 +120,10 @@ impl App {
             planned: None,
             selected: BTreeSet::new(),
             family: Family::Motion,
+            saved: false,
+            search: String::new(),
+            brush: 0,
+            capture: None,
             picker: None,
             naming: None,
             address: String::new(),
@@ -133,8 +134,8 @@ impl App {
             colors: Colors::new(config.interface.theme == "light"),
             light: false,
             toast: None,
-            fresh: Fresh::Idle,
-            news: channel(),
+            fresh: Default::default(),
+            focused: true,
             bounds: Default::default(),
             pace: Default::default(),
             window,
@@ -148,9 +149,8 @@ impl App {
             desk,
         };
         app.family = app.config.profile().base.effect.family();
-        if app.config.interface.updates {
-            app.check(ctx);
-        }
+        let (desk, waker) = (app.desk.clone(), ctx.clone());
+        std::thread::spawn(move || desk.updates.run(|| desk.config().interface.updates, || waker.request_repaint()));
         app
     }
 
@@ -158,35 +158,10 @@ impl App {
         self.toast = Some(Toast { text: text.into(), failed, until: 0. });
     }
 
-    fn check(&mut self, ctx: &Context) {
-        self.fresh = Fresh::Checking;
-        let (sender, ctx) = (self.news.0.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            let _ = sender.send(match update::check() {
-                Ok(Some(update)) => Fresh::Found(update),
-                Ok(None) => Fresh::Current,
-                Err(_) => Fresh::Failed,
-            });
-            ctx.request_repaint();
-        });
-    }
-
-    fn download(&mut self, ctx: &Context, update: Update) {
-        self.fresh = Fresh::Loading(0.);
-        let (sender, ctx) = (self.news.0.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            let result = update.download(|part| {
-                let _ = sender.send(Fresh::Loading(part));
-                ctx.request_repaint();
-            });
-            let _ = sender.send(result.map_or(Fresh::Failed, Fresh::Ready));
-            ctx.request_repaint();
-        });
-    }
-
-    fn install(&mut self, file: &PathBuf) {
-        match std::process::Command::new(file).arg("--update").spawn() {
-            Ok(_) => self.desk.quit(),
+    fn install(&mut self, file: &std::path::Path) {
+        self.bounds.save();
+        match updates::launch(file, false) {
+            Ok(()) => self.desk.quit(false),
             Err(e) => self.notice(e.to_string(), true),
         }
     }
@@ -223,13 +198,12 @@ impl App {
             self.settled = config.clone();
             self.config = config;
         }
-        while let Ok(fresh) = self.news.1.try_recv() {
-            self.fresh = fresh;
-        }
+        self.fresh = self.desk.updates.state();
         self.status = self.desk.engine.status();
         self.devices = self.desk.engine.devices();
         self.senses = self.desk.engine.senses();
         self.arrange();
+        self.desk.gauge(self.page == Page::Sync);
     }
 
     fn show_toast(&mut self, ctx: &Context) {
@@ -289,13 +263,17 @@ impl App {
             ctx.request_repaint_after(wait);
         }
         let alive = match self.page {
-            Page::Lights => true,
+            Page::Lights | Page::Layout => true,
             Page::Sync => self.status.game.is_some() || self.targets.iter().any(|t| t.look.effect.family() == Family::Live),
             _ => false,
         };
-        if alive && !interface.reduced && ctx.input(|i| i.viewport().minimized != Some(true)) {
+        let small = ctx.input(|i| i.viewport().minimized == Some(true));
+        let unseen = small || !cfg!(feature = "trace") && self.pace.unseen(self.focused, self.window);
+        if unseen {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        } else if alive && !interface.reduced {
             ctx.request_repaint();
-        } else if alive {
+        } else if alive || self.page == Page::Sync {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
     }
@@ -338,9 +316,13 @@ impl eframe::App for App {
             cloak(self.window, false);
         }
         let focused = ctx.input(|i| i.viewport().focused != Some(false));
+        if focused && !self.focused && self.config.interface.updates {
+            self.desk.updates.nudge();
+        }
+        self.focused = focused;
         let lock = self.config.interface.fps as f64;
         let quiet = !focused && !cfg!(feature = "trace");
-        self.pace.wait(ctx, if quiet { if lock > 0. { lock.min(30.) } else { 30. } } else { lock }, self.window);
+        self.pace.wait(ctx, if quiet { if lock > 0. { lock.min(30.) } else { 30. } } else { lock }, self.config.interface.calm, self.window);
         #[cfg(feature = "trace")]
         let begun = std::time::Instant::now();
         self.frame(ctx);
@@ -351,6 +333,7 @@ impl eframe::App for App {
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.bounds.save();
         self.desk.leave();
+        self.desk.apply();
     }
 }
 

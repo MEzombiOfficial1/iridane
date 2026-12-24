@@ -1,18 +1,27 @@
 use eframe::egui::{Context, Event};
 use std::time::{Duration, Instant};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, GetMonitorInfoW, MonitorFromWindow, DEVMODEW, ENUM_CURRENT_SETTINGS, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, WindowFromPoint};
+
+const STILL: Duration = Duration::from_millis(1500);
+const RESTING: Duration = Duration::from_secs(10);
+const GENTLE: f64 = 60.;
+const SLOW: f64 = 30.;
 
 pub struct Pace {
     begun: Instant,
     looked: Option<Instant>,
     screen: f64,
+    stirred: Instant,
+    peeked: Option<Instant>,
+    covered: bool,
 }
 
 impl Default for Pace {
     fn default() -> Self {
-        Self { begun: Instant::now(), looked: None, screen: 60. }
+        Self { begun: Instant::now(), looked: None, screen: 60., stirred: Instant::now(), peeked: None, covered: false }
     }
 }
 
@@ -24,6 +33,19 @@ fn refresh_rate(window: isize) -> Option<f64> {
         let mut mode = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
         let known = GetMonitorInfoW(monitor, &mut info.monitorInfo).as_bool() && EnumDisplaySettingsW(PCWSTR(info.szDevice.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode).as_bool();
         Some(mode.dmDisplayFrequency as f64).filter(|rate| known && *rate >= 24.)
+    }
+}
+
+fn covered(window: isize) -> bool {
+    let (window, mut r) = (HWND(window as *mut _), RECT::default());
+    unsafe {
+        if GetWindowRect(window, &mut r).is_err() {
+            return false;
+        }
+        !(0..40).any(|i| {
+            let (x, y) = (i % 8 * 2 + 1, i / 8 * 2 + 1);
+            WindowFromPoint(POINT { x: r.left + (r.right - r.left) * x / 16, y: r.top + (r.bottom - r.top) * y / 10 }) == window
+        })
     }
 }
 
@@ -43,11 +65,28 @@ fn next(begun: Instant, now: Instant, rate: f64) -> (Instant, Duration) {
 }
 
 impl Pace {
-    pub fn wait(&mut self, ctx: &Context, lock: f64, window: isize) {
+    pub fn unseen(&mut self, focused: bool, window: isize) -> bool {
+        if focused {
+            (self.peeked, self.covered) = (None, false);
+        } else if self.peeked.is_none_or(|at| at.elapsed() > Duration::from_millis(500)) {
+            (self.peeked, self.covered) = (Some(Instant::now()), covered(window));
+        }
+        self.covered
+    }
+
+    pub fn wait(&mut self, ctx: &Context, lock: f64, gentle: bool, window: isize) {
         let now = Instant::now();
-        let rate = if lock > 0. {
+        let calm = background(ctx);
+        if !calm || ctx.input(|i| !i.events.is_empty()) {
+            self.stirred = now;
+        }
+        let still = gentle && calm && now - self.stirred > STILL;
+        let rate = if still {
+            let ease = if now - self.stirred > RESTING { SLOW } else { GENTLE };
+            if lock > 0. { lock.min(ease) } else { ease }
+        } else if lock > 0. {
             lock
-        } else if background(ctx) {
+        } else if calm {
             if self.looked.is_none_or(|at| now - at > Duration::from_secs(1)) {
                 self.looked = Some(now);
                 self.screen = refresh_rate(window).unwrap_or(60.);

@@ -15,7 +15,7 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::*;
 
 const REFRESH: Duration = Duration::from_secs(3);
 const PATIENCE: u32 = 6;
-const FLASH: f64 = 2.4;
+const FLASH: f64 = 4.;
 
 const RIVALS: [(&str, &str); 14] = [
     ("icue.exe", "iCUE"),
@@ -41,6 +41,8 @@ enum Message {
     Report(Source, Option<Report>),
     Changed,
     Flash(String),
+    Rest(bool),
+    Gauge(bool),
     Quit,
 }
 
@@ -60,6 +62,7 @@ pub struct Status {
     pub rivals: Vec<&'static str>,
     pub problems: Vec<String>,
     pub bridged: bool,
+    pub resting: bool,
 }
 
 struct Shared {
@@ -84,6 +87,17 @@ enum Order {
     Stop,
 }
 
+fn signal(until: f64, time: f64) -> Rgb {
+    const STEPS: [Rgb; 4] = [Rgb(255, 0, 0), Rgb(0, 255, 0), Rgb(0, 0, 255), Rgb::BLACK];
+    STEPS[((time - until + FLASH).max(0.) / FLASH * 8.) as usize % 4]
+}
+
+fn padded(colors: &[Rgb], leds: usize) -> Vec<Rgb> {
+    let mut whole = colors.to_vec();
+    whole.resize(leds.max(colors.len()), Rgb::BLACK);
+    whole
+}
+
 struct Worker {
     mailbox: Arc<(Mutex<Option<Order>>, Condvar)>,
     thread: JoinHandle<()>,
@@ -94,7 +108,8 @@ impl Worker {
         let mailbox = Arc::new((Mutex::new(None), Condvar::new()));
         let post = mailbox.clone();
         let thread = std::thread::spawn(move || {
-            let (mut last, mut sent, mut failures) = (vec![], None::<Instant>, 0);
+            let zones = driver.zones();
+            let (mut last, mut sent, mut failures): (Vec<Vec<Rgb>>, _, _) = (vec![], None::<Instant>, 0);
             loop {
                 let order = {
                     let (lock, ready) = &*post;
@@ -118,7 +133,14 @@ impl Worker {
                 if frame == last && sent.is_some_and(|t| t.elapsed() < REFRESH) {
                     continue;
                 }
-                match driver.write(&frame) {
+                let same = sent.is_some() && last.len() == frame.len() && last.iter().zip(&frame).all(|(a, b)| a.len() == b.len());
+                let result = if same || !driver.fills() {
+                    driver.write(&frame)
+                } else {
+                    let whole: Vec<Vec<Rgb>> = frame.iter().zip(&zones).map(|(colors, zone)| padded(colors, zone.leds)).collect();
+                    driver.write(&whole)
+                };
+                match result {
                     Ok(()) => {
                         failures = 0;
                         last = frame;
@@ -168,6 +190,7 @@ struct Runtime {
     process: Option<u32>,
     scanning: bool,
     again: bool,
+    gauge: bool,
     league: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -227,6 +250,7 @@ impl Runtime {
         self.targets = plan(&self.config, &self.config.profiles[self.profile], &self.devices);
         let uses = |list: &[Effect]| self.config.on && self.targets.iter().any(|t| list.contains(&t.look.effect));
         self.sensors.need(uses(&[Effect::Screen]), uses(&[Effect::Spectrum, Effect::Beat, Effect::Meter]), &self.config.sync);
+        self.sensors.gauge(self.gauge || uses(&[Effect::Graphics, Effect::Heat]));
     }
 
     fn publish(&mut self) {
@@ -268,7 +292,11 @@ impl Runtime {
         let name = programs.iter().find(|(id, _)| Some(*id) == process).map(|(_, name)| name.clone()).unwrap_or_default();
         let mut rivals: Vec<&str> = RIVALS.iter().filter(|(file, _)| programs.iter().any(|(_, n)| n == file)).map(|(_, label)| *label).collect();
         rivals.dedup();
-        if self.shared.status.lock().unwrap().rivals != rivals {
+        let known = self.shared.status.lock().unwrap().rivals.clone();
+        if known != rivals {
+            if known.iter().any(|name| !rivals.contains(name)) {
+                self.workers.values().for_each(|w| w.post(Order::Renew));
+            }
             self.status(|s| s.rivals = rivals);
         }
         let league = self.config.games.league && programs.iter().any(|(_, n)| n == "league of legends.exe");
@@ -289,6 +317,11 @@ impl Runtime {
         match message {
             Message::Quit => return false,
             Message::Changed => self.scan(),
+            Message::Rest(on) => self.status(|s| s.resting = on),
+            Message::Gauge(on) => {
+                self.gauge = on;
+                self.arrange();
+            }
             Message::Flash(key) => *self.shared.flash.lock().unwrap() = Some((key, time + FLASH)),
             Message::Config(config) => {
                 let old = std::mem::replace(&mut self.config, *config);
@@ -356,21 +389,23 @@ impl Runtime {
         if flash.as_ref().is_some_and(|(_, until)| time > *until) {
             *flash = None;
         }
-        let blink = flash.as_ref().map(|(key, _)| key.clone());
+        let blink = flash.as_ref().map(|(key, until)| (key.clone(), signal(*until, time)));
         drop(flash);
+        let resting = self.shared.status.lock().unwrap().resting;
         let mut frames: Vec<Vec<Vec<Rgb>>> = self.devices.iter().map(|d| vec![vec![]; d.zones.len()]).collect();
         let mut colors = vec![];
         for target in &self.targets {
             let device = &self.devices[target.device];
             target.paint(time, &self.senses, &mut colors);
-            if blink.as_ref() == Some(&target.key) {
-                colors.fill(if (time * 2.5).fract() < 0.5 { Rgb::WHITE } else { Rgb::BLACK });
+            if let Some((_, color)) = blink.as_ref().filter(|(key, _)| *key == target.key) {
+                colors.fill(*color);
             }
-            let level = if self.config.on { self.config.brightness } else { 0. };
-            let order = if device.zones[target.zone].header { header(&self.config, &zone_key(device, target.zone)).order } else { Default::default() };
+            let level = if self.config.on && !resting { self.config.brightness } else { 0. };
+            let order = if device.zones[target.zone].header { target.part.and_then(|p| p.order).unwrap_or_else(|| header(&self.config, &zone_key(device, target.zone)).order) } else { Default::default() };
             let zone = &mut frames[target.device][target.zone];
             zone.resize(target.start, Rgb::BLACK);
-            zone.extend(colors.iter().map(|c| c.scale(level).ordered(order)));
+            let tune = self.config.tunes.get(&device.id).copied().unwrap_or_default();
+            zone.extend((0..colors.len()).map(|led| tune.apply(colors[target.wire(led)].scale(level)).ordered(order)));
         }
         for (device, mut frame) in self.devices.iter().zip(frames) {
             if self.config.hidden.contains(&device.id) {
@@ -419,6 +454,9 @@ impl Runtime {
             if now - sampled > Duration::from_millis(250) {
                 sampled = now;
                 self.load.sample();
+                self.senses.memory = system::memory();
+                let (minutes, seconds) = system::clock();
+                self.senses.hour = minutes as f32 / 60. + seconds as f32 / 3600.;
             }
             let dt = gap.as_secs_f32().min(0.2);
             self.senses.load += (self.load.value - self.senses.load) * (dt * 4.).min(1.);
@@ -512,6 +550,7 @@ impl Engine {
             process: None,
             scanning: false,
             again: false,
+            gauge: false,
             league,
         };
         let watch = notify(&sender);
@@ -527,12 +566,20 @@ impl Engine {
         let _ = self.sender.send(Message::Changed);
     }
 
+    pub fn rest(&self, on: bool) {
+        let _ = self.sender.send(Message::Rest(on));
+    }
+
+    pub fn gauge(&self, on: bool) {
+        let _ = self.sender.send(Message::Gauge(on));
+    }
+
     pub fn flash(&self, key: &str) {
         let _ = self.sender.send(Message::Flash(key.into()));
     }
 
-    pub fn flashing(&self) -> Option<String> {
-        self.shared.flash.lock().unwrap().as_ref().map(|f| f.0.clone())
+    pub fn flashing(&self) -> Option<(String, Rgb)> {
+        self.shared.flash.lock().unwrap().as_ref().map(|(key, until)| (key.clone(), signal(*until, self.time())))
     }
 
     pub fn time(&self) -> f64 {
@@ -615,6 +662,22 @@ mod tests {
         worker.thread.join().unwrap();
         let log = log.lock().unwrap();
         assert_eq!((log.frames.len(), log.released), (2, true));
+    }
+
+    #[test]
+    fn leds_past_the_configured_count_are_cleared() {
+        let log = Arc::new(Mutex::new(Log::default()));
+        let (sender, _keep) = channel();
+        let worker = Worker::start("x".into(), Box::new(Fake(log.clone())), sender);
+        for (color, count) in [(Rgb::WHITE, 2), (Rgb(9, 9, 9), 2), (Rgb::WHITE, 1)] {
+            worker.post(Order::Show(vec![vec![color; count]]));
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        worker.post(Order::Stop);
+        worker.thread.join().unwrap();
+        let sizes: Vec<usize> = log.lock().unwrap().frames.iter().map(|f| f[0].len()).collect();
+        assert_eq!(sizes, [4, 2, 4]);
+        assert_eq!(log.lock().unwrap().frames[2][0], [Rgb::WHITE, Rgb::BLACK, Rgb::BLACK, Rgb::BLACK]);
     }
 
     #[test]

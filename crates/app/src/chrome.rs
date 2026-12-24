@@ -1,6 +1,7 @@
 use crate::glass::{button, Kind};
 use crate::motion::phase;
-use crate::{icons, App, Fresh, Page};
+use crate::updates::Fresh;
+use crate::{icons, App, Page};
 use eframe::egui::*;
 
 pub fn resize(ctx: &Context) {
@@ -134,27 +135,19 @@ impl App {
         if let Some(rival) = self.status.rivals.first() {
             ui.label(RichText::new(format!("{rival} is running")).size(13.).color(c.warn));
         }
+        match self.fresh.clone() {
+            Fresh::Ready(_, file) => {
+                if button(ui, "Restart To Update", Kind::Main).clicked() {
+                    self.install(&file);
+                }
+            }
+            Fresh::Loading(_, part) => {
+                ui.label(text(format!("Updating {:.0}%", part * 100.)));
+            }
+            _ => {}
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.label(text(format!("v{}", env!("CARGO_PKG_VERSION"))));
-            ui.add_space(10.);
-            match &self.fresh {
-                Fresh::Found(update) => {
-                    let update = update.clone();
-                    if button(ui, &format!("Update To {}", update.version), Kind::Main).clicked() {
-                        self.download(&ui.ctx().clone(), update);
-                    }
-                }
-                Fresh::Loading(part) => {
-                    ui.label(text(format!("Updating {:.0}%", part * 100.)));
-                }
-                Fresh::Ready(file) => {
-                    let file = file.clone();
-                    if button(ui, "Restart To Update", Kind::Main).clicked() {
-                        self.install(&file);
-                    }
-                }
-                _ => {}
-            }
         });
     }
 
@@ -175,8 +168,10 @@ impl App {
         ui.scope_builder(UiBuilder::new().max_rect(shifted).id_salt(page), |ui| {
             ui.set_clip_rect(area.expand(2.));
             ui.set_opacity(t);
-            if self.page == Page::Lights {
-                return self.lights(ui, shifted);
+            match self.page {
+                Page::Lights => return self.lights(ui, shifted),
+                Page::Layout => return self.layout(ui, shifted),
+                _ => {}
             }
             ScrollArea::vertical().auto_shrink([false, false]).id_salt(page).show(ui, |ui| {
                 let side = ((ui.available_width() - 860.) * 0.5).max(8.);
@@ -184,6 +179,7 @@ impl App {
                     ui.spacing_mut().item_spacing.y = 8.;
                     match self.page {
                         Page::Sync => self.sync(ui),
+                        Page::Automation => self.automation(ui),
                         Page::Devices => self.hardware(ui),
                         _ => self.settings(ui),
                     }

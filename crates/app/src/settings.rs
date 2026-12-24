@@ -1,6 +1,7 @@
 use crate::glass::{button, segmented, slider, switch, Kind};
 use crate::look::{card, row, small, title};
-use crate::{App, Fresh};
+use crate::updates::Fresh;
+use crate::App;
 use eframe::egui::*;
 use lights::system;
 use lights::Rgb;
@@ -79,6 +80,7 @@ impl App {
                     }
                 });
             }
+            flag(ui, "Save power when idle", &mut look.calm);
             flag(ui, "Reduced motion", &mut look.reduced);
             flag(ui, "Click sounds", &mut look.sound);
             if look.sound {
@@ -113,19 +115,23 @@ impl App {
         });
         card(ui, c, |ui| {
             title(ui, "Updates");
-            flag(ui, "Check automatically", &mut self.config.interface.updates);
-            let text = match &self.fresh {
-                Fresh::Idle => format!("Iridane {}", env!("CARGO_PKG_VERSION")),
-                Fresh::Checking => "Checking".into(),
-                Fresh::Current => "Up to date".into(),
-                Fresh::Found(update) => format!("{} is available", update.version),
-                Fresh::Loading(part) => format!("Downloading {:.0}%", part * 100.),
-                Fresh::Ready(_) => "Ready to install".into(),
-                Fresh::Failed => "Could not check".into(),
-            };
-            row(ui, &text, |ui| {
-                if !matches!(self.fresh, Fresh::Checking | Fresh::Loading(_) | Fresh::Ready(_)) && button(ui, "Check now", Kind::Plain).clicked() {
-                    self.check(&ui.ctx().clone());
+            flag(ui, "Update automatically", &mut self.config.interface.updates);
+            row(ui, &self.fresh.text(), |ui| {
+                match self.fresh.clone() {
+                    Fresh::Ready(_, file) => {
+                        if button(ui, "Restart to update", Kind::Plain).clicked() {
+                            self.install(&file);
+                        }
+                    }
+                    Fresh::Checking | Fresh::Loading(..) => {}
+                    _ => {
+                        if button(ui, "Check now", Kind::Plain).clicked() {
+                            self.desk.updates.ask();
+                        }
+                    }
+                }
+                if button(ui, "Release notes", Kind::Plain).clicked() {
+                    ui.ctx().open_url(OpenUrl::new_tab(format!("{SOURCE}/releases")));
                 }
                 if button(ui, "Source code", Kind::Plain).clicked() {
                     ui.ctx().open_url(OpenUrl::new_tab(SOURCE));

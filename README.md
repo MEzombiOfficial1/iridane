@@ -14,12 +14,21 @@ Close iCUE, Armoury Crate, MSI Center and similar apps first. Two programs writi
 
 ## What it does
 
-- 24 effects, with your own colors, speed, size and direction
+- 36 effects, with your own colors, speed, size and direction. Save the ones you like.
 - One look for everything, or a different one for each fan
-- Lights that follow your screen or your music
+- Paint single LEDs, or play a picture or GIF across the lights
+- A layout page where you place your devices like they sit on your desk, so effects flow across all of them
+- Lights that follow your screen, your music, or CPU, memory and GPU load
 - Your health, death and wins in Counter-Strike 2, Dota 2 and League of Legends, plus flashbangs, fire and the bomb timer in CS2
-- Profiles that switch when a program starts
+- Profiles that switch when a program starts, playlists that change on a timer
+- Routines: a hotkey, a time, a program, idle or a locked PC can change the profile, the brightness or turn the lights off
+- Color tuning per device, for strips that look too green or too pink next to the rest
 - Dark and light theme, FPS lock, tray, start with Windows
+- Updates itself in the background. Press Restart To Update when it's ready.
+
+![Layout](docs/layout.png)
+
+![Automation](docs/automation.png)
 
 ## Setting up fans
 
@@ -27,8 +36,8 @@ Fans on a motherboard header can't tell the board how many LEDs they have, so yo
 
 1. Open Devices and find the header your fans are plugged into.
 2. Add one entry per fan, cooler or strip, in the order they are chained.
-3. Set the LED count of each. The entry blinks while you change it, so raise the number until the whole fan blinks.
-4. If red shows up as green, change RGB to GRB.
+3. Set the LED count of each. The entry blinks red, green, blue while you change it, so raise the number until the whole fan blinks.
+4. If the blinking starts with another color, change RGB until it goes red, green, blue. Parts on the same header can have different orders.
 
 ![Devices](docs/fan-setup.png)
 
@@ -52,6 +61,8 @@ Fans on a motherboard header can't tell the board how many LEDs they have, so yo
 So far only an MSI B550-A PRO has been tested on real hardware. The other drivers follow the known protocols but need people to try them. If yours misbehaves, open an issue with the output of `cargo run --example probe -p iridane-engine`.
 
 Iridane doesn't control fan speed.
+
+If some LEDs keep an old color, check that no other RGB app or its background service is still running.
 
 ## Anti-cheat
 

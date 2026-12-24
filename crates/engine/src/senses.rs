@@ -1,6 +1,7 @@
 use crate::audio::{Hearing, Sound};
 use crate::config::Sync;
 use crate::effects::{Senses, HIGH, WIDE};
+use crate::graphics::Graphics;
 use crate::screen::{enrich, Screen};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -16,6 +17,8 @@ struct Shared {
     settings: Mutex<Sync>,
     screen: Mutex<Vec<[f32; 3]>>,
     hearing: Mutex<Hearing>,
+    gauge: AtomicBool,
+    graphics: Mutex<Option<(f32, f32)>>,
 }
 
 pub struct Sensors {
@@ -83,6 +86,19 @@ fn hear(shared: Arc<Shared>) {
     }
 }
 
+fn measure(shared: Arc<Shared>) {
+    let mut open = None;
+    loop {
+        if shared.gauge.load(Relaxed) {
+            if open.is_none() {
+                open = Some(Graphics::open());
+            }
+            *shared.graphics.lock().unwrap() = open.as_ref().unwrap().as_ref().and_then(Graphics::read);
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
 fn pull(speed: f32, dt: f32) -> f32 {
     1. - (-speed * dt).exp()
 }
@@ -90,7 +106,7 @@ fn pull(speed: f32, dt: f32) -> f32 {
 impl Sensors {
     pub fn start() -> Self {
         let shared = Arc::new(Shared::default());
-        for task in [watch, hear] {
+        for task in [watch, hear, measure] {
             let shared = shared.clone();
             std::thread::spawn(move || task(shared));
         }
@@ -106,6 +122,10 @@ impl Sensors {
         }
     }
 
+    pub fn gauge(&self, on: bool) {
+        self.shared.gauge.store(on, Relaxed);
+    }
+
     pub fn feel(&self, senses: &mut Senses, settings: &Sync, dt: f32) {
         if self.shared.look.load(Relaxed) {
             let k = pull(3. + (1. - settings.screen_smooth) * 37., dt);
@@ -113,6 +133,10 @@ impl Sensors {
                 (0..3).for_each(|c| cell[c] += (wanted[c] - cell[c]) * k);
             }
         }
+        let (usage, heat) = self.shared.graphics.lock().unwrap().unwrap_or_default();
+        let ease = pull(3., dt);
+        senses.graphics += (usage - senses.graphics) * ease;
+        senses.heat += (heat - senses.heat) * ease;
         let heard = if self.shared.listen.load(Relaxed) { *self.shared.hearing.lock().unwrap() } else { Hearing::default() };
         let (rise, drop) = (pull(45., dt), pull(4. + (1. - settings.music_smooth) * 16., dt));
         let follow = |value: &mut f32, wanted: f32| *value += (wanted - *value) * if wanted > *value { rise } else { drop };

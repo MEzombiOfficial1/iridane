@@ -2,7 +2,7 @@ use super::msi_boards::*;
 use super::{text, Candidate};
 use crate::device::{Driver, Found, Kind, Outcome, Rgb, Shape, Zone};
 use hidapi::{DeviceInfo, HidDevice};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const VENDOR: u16 = 0x1462;
 const SHARED: u16 = 0x0076;
@@ -13,6 +13,7 @@ const SHORT: usize = 40;
 const DIRECT: u8 = 0x25;
 const STEADY: u8 = 0x01;
 const PAUSE: Duration = Duration::from_millis(13);
+const TRUST: Duration = Duration::from_secs(2);
 
 const RAINBOW_1: usize = 31;
 const RAINBOW_2: usize = 42;
@@ -34,7 +35,7 @@ pub struct Msi {
     headers: Vec<Header>,
     fixed: Vec<(usize, usize)>,
     split: Option<bool>,
-    sent: Vec<[u8; LIGHTS]>,
+    sent: Vec<([u8; LIGHTS], Instant)>,
 }
 
 pub fn matches(info: &DeviceInfo) -> bool {
@@ -160,6 +161,14 @@ impl Driver for Msi {
     fn write(&mut self, colors: &[Vec<Rgb>]) -> Outcome {
         let long = self.headers.iter().any(|h| last_lit(&colors[h.zone]) > if h.long { 120 } else { SHORT });
         let split = long || self.split == Some(true);
+        if self.split.is_none() && !split {
+            text(self.device.send_feature_report(&setup(true, &self.headers)))?;
+            std::thread::sleep(PAUSE);
+            for header in &self.headers {
+                text(self.device.send_feature_report(&sheet(header.port)))?;
+                std::thread::sleep(PAUSE);
+            }
+        }
         if self.split != Some(split) {
             text(self.device.send_feature_report(&setup(split, &self.headers)))?;
             std::thread::sleep(PAUSE);
@@ -170,11 +179,11 @@ impl Driver for Msi {
             for header in &self.headers {
                 let mut sheet = sheet(header.port);
                 put(&mut sheet, 0, &colors[header.zone]);
-                if self.sent.contains(&sheet) {
+                if self.sent.iter().any(|(s, at)| *s == sheet && at.elapsed() < TRUST) {
                     continue;
                 }
-                self.sent.retain(|s| s[..5] != sheet[..5]);
-                self.sent.push(sheet);
+                self.sent.retain(|(s, _)| s[..5] != sheet[..5]);
+                self.sent.push((sheet, Instant::now()));
                 if let Err(e) = self.device.send_feature_report(&sheet) {
                     self.sent.clear();
                     return Err(e.to_string());

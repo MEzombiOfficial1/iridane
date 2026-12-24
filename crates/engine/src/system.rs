@@ -3,7 +3,9 @@ use windows::core::{w, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, BOOL, FILETIME, HWND, LPARAM};
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Registry::*;
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount, GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetForegroundWindow, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible};
 
 const STARTUP: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
@@ -40,6 +42,26 @@ pub fn windows() -> Vec<String> {
         let _ = EnumWindows(Some(collect), LPARAM(&raw mut open as isize));
     }
     programs().into_iter().filter(|(id, _)| open.contains(id) && *id != std::process::id()).map(|(_, name)| name).collect()
+}
+
+pub fn idle() -> std::time::Duration {
+    let mut info = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    let ticks = unsafe {
+        let _ = GetLastInputInfo(&mut info);
+        GetTickCount()
+    };
+    std::time::Duration::from_millis(ticks.wrapping_sub(info.dwTime) as u64)
+}
+
+pub fn clock() -> (u32, u32) {
+    let now = unsafe { GetLocalTime() };
+    (now.wHour as u32 * 60 + now.wMinute as u32, now.wSecond as u32)
+}
+
+pub fn memory() -> f32 {
+    let mut status = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    let _ = unsafe { GlobalMemoryStatusEx(&mut status) };
+    status.dwMemoryLoad as f32 / 100.
 }
 
 pub fn focused() -> Option<u32> {

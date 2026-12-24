@@ -1,11 +1,11 @@
-use crate::draw::{band, between, color, extent, icon, light};
+use crate::draw::{band, between, color, extent, icon, light, nearest};
 use crate::glass::{button, segmented, slider, switch, Kind};
 use crate::look::{row, small};
 use crate::motion::{mix, phase, Animated};
 use crate::picker::Picker;
 use crate::{icons, App};
 use eframe::egui::*;
-use lights::config::Look;
+use lights::config::{Look, Preset};
 use lights::device::Shape;
 use lights::effects::{paint, spots, Effect, Family, Stage};
 use lights::plan::Target;
@@ -105,6 +105,7 @@ impl App {
         let targets = std::mem::take(&mut self.targets);
         let mut colors = std::mem::take(&mut self.buffer);
         let mut picked = None;
+        let mut stroke = None;
         ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
             ui.set_clip_rect(area);
             ScrollArea::vertical().auto_shrink([false, false]).id_salt("stage").show(ui, |ui| {
@@ -114,7 +115,8 @@ impl App {
                     let size = extent(target) * scale;
                     let rect = Rect::from_min_size(space.min + place.to_vec2() + vec2(0., lift), size);
                     let whole = rect.with_max_y(rect.bottom() + LABEL);
-                    let response = ui.interact(whole, Id::new(("light", &target.key)), Sense::click());
+                    let brush = target.look.effect == Effect::Paint && (self.selected.is_empty() || self.selected.contains(&target.key));
+                    let response = ui.interact(whole, Id::new(("light", &target.key)), if brush { Sense::click_and_drag() } else { Sense::click() });
                     let chosen = phase(ui.ctx(), ("chosen", &target.key), self.selected.contains(&target.key));
                     let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), ui.style().animation_time);
                     if chosen > 0. || hover > 0. {
@@ -123,15 +125,19 @@ impl App {
                         ui.painter().rect_stroke(frame, 14, Stroke::new(1.5_f32, c.accent.gamma_multiply(chosen)), StrokeKind::Inside);
                     }
                     target.paint(time, &self.senses, &mut colors);
-                    if flashing.as_ref() == Some(&target.key) {
-                        colors.fill(if (time * 2.5).fract() < 0.5 { Rgb::WHITE } else { Rgb::BLACK });
+                    if let Some((_, color)) = flashing.as_ref().filter(|(key, _)| *key == target.key) {
+                        colors.fill(*color);
                     }
                     colors.iter_mut().for_each(|c| *c = c.scale(level));
                     light(ui.painter(), rect, target, &colors, self.spin);
                     let text = pos2(rect.center().x, rect.bottom() + LABEL * 0.62);
                     ui.painter().text(text, Align2::CENTER_CENTER, &target.name, FontId::proportional(12.5), mix(c.dim, c.fg, chosen.max(hover)));
                     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &target.name));
-                    if response.clicked() {
+                    let touched = response.interact_pointer_pos().filter(|at| brush && rect.contains(*at));
+                    if let Some(at) = touched.filter(|_| response.is_pointer_button_down_on()) {
+                        stroke = Some((target.key.clone(), nearest(target, rect, at), target.spots.len()));
+                    }
+                    if response.clicked() && touched.is_none() {
                         crate::sound::click();
                         picked = Some(target.key.clone());
                     }
@@ -140,6 +146,13 @@ impl App {
         });
         self.targets = targets;
         self.buffer = colors;
+        if let Some((key, led, count)) = stroke {
+            let brush = self.brush;
+            let profile = self.config.profile_mut();
+            let look = profile.own.entry(key).or_insert_with(|| profile.base.clone());
+            look.pixels.resize(count.max(look.pixels.len()), Rgb::BLACK);
+            look.pixels[led] = look.colors.get(brush).or(look.colors.first()).copied().unwrap_or(Rgb::WHITE);
+        }
         if let Some(key) = picked {
             let several = ui.input(|i| i.modifiers.command || i.modifiers.shift);
             let had = self.selected.contains(&key);
@@ -158,52 +171,116 @@ impl App {
         }
     }
 
+    fn tile(&self, ui: &mut Ui, key: impl std::hash::Hash, name: &str, look: &Look, on: bool, wide: f32) -> Response {
+        let c = self.colors;
+        let (rect, response) = ui.push_id(key, |ui| ui.allocate_exact_size(vec2(wide, 66.), Sense::click())).inner;
+        let lit = phase(ui.ctx(), response.id.with("on"), on);
+        let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), ui.style().animation_time);
+        if !ui.is_rect_visible(rect) {
+            return response;
+        }
+        ui.painter().rect_filled(rect, 11, mix(mix(c.bg, c.hover, 0.25), c.hover, hover.max(lit)));
+        if lit > 0. {
+            ui.painter().rect_stroke(rect, 11, Stroke::new(1.5_f32, c.accent.gamma_multiply(lit)), StrokeKind::Inside);
+        }
+        let mut sample = Look { linked: false, brightness: 1., ..look.clone() };
+        let mut colors = [Rgb::BLACK; 18];
+        match sample.effect {
+            Effect::Paint if sample.pixels.is_empty() => sample.pixels = (0..18).map(|i| Rgb::hue((i / 3) as f32 / 6.)).collect(),
+            Effect::Picture if sample.file.is_empty() => (sample.effect, sample.colors) = (Effect::Plasma, Effect::Aurora.palette()),
+            _ => {}
+        }
+        paint(&sample, &Stage { time: self.desk.engine.time(), senses: &self.senses, index: 0, total: 1, leds: colors.len() }, &spots(&Shape::Line, colors.len()), &mut colors);
+        let bar = Rect::from_min_size(rect.min + vec2(10., 11.), vec2(wide - 20., 20.));
+        band(ui.painter(), bar, 7., |t| mix(Color32::from_rgb(24, 24, 27), color(between(&colors, t, false)), 0.94));
+        let clip = ui.painter().with_clip_rect(rect.shrink(6.).intersect(ui.clip_rect()));
+        clip.text(pos2(rect.center().x, rect.bottom() - 17.), Align2::CENTER_CENTER, name, FontId::proportional(13.), mix(c.dim, c.fg, lit.max(hover)));
+        response.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, on, name));
+        let response = response.on_hover_cursor(CursorIcon::PointingHand);
+        if response.clicked() {
+            crate::sound::click();
+        }
+        response
+    }
+
     fn effects(&mut self, ui: &mut Ui) {
         let c = self.colors;
+        let look = self.shown();
         ui.horizontal(|ui| {
-            let now = FAMILIES.iter().position(|f| *f == self.family).unwrap_or(0);
-            if let Some(at) = segmented(ui, now, &["Calm", "Motion", "Live"], "Effects") {
-                self.family = FAMILIES[at];
+            let now = if self.saved { 3 } else { FAMILIES.iter().position(|f| *f == self.family).unwrap_or(0) };
+            if let Some(at) = segmented(ui, now, &["Calm", "Motion", "Live", "Saved"], "Effects") {
+                self.saved = at == 3;
+                self.family = FAMILIES.get(at).copied().unwrap_or(self.family);
+                self.search.clear();
             }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if icons::button(ui, "Plus", "Save this look", 15., c.fg).clicked() {
+                    let stem = look.effect.name();
+                    let taken = |name: &str| self.config.presets.iter().any(|p| p.name == name);
+                    let name = std::iter::once(stem.to_string()).chain((2..).map(|n| format!("{stem} {n}"))).find(|n| !taken(n)).unwrap();
+                    self.config.presets.push(Preset { name, look: look.clone() });
+                    (self.saved, self.search) = (true, String::new());
+                }
+                if ui.available_width() > 90. {
+                    let hint = RichText::new("Search").color(c.dim);
+                    ui.add(TextEdit::singleline(&mut self.search).hint_text(hint).desired_width(ui.available_width().min(140.) - 16.).margin(Margin::symmetric(8, 5)));
+                }
+            });
         });
         ui.add_space(8.);
-        let look = self.shown();
-        let time = self.desk.engine.time();
-        let mut chosen = None;
-        ScrollArea::vertical().auto_shrink([false, false]).id_salt(self.family as u8).show(ui, |ui| {
-            let list: Vec<_> = Effect::ALL.iter().filter(|e| e.2 == self.family).collect();
+        let wanted = self.search.trim().to_lowercase();
+        let (mut chosen, mut preset, mut gone) = (None, None, None);
+        ScrollArea::vertical().auto_shrink([false, false]).id_salt((self.family as u8, self.saved)).show(ui, |ui| {
             let columns = (ui.available_width() / 132.).floor().max(2.) as usize;
             let wide = (ui.available_width() - 8. * (columns - 1) as f32) / columns as f32;
             ui.spacing_mut().item_spacing = Vec2::splat(8.);
+            if self.saved && wanted.is_empty() {
+                let presets = self.config.presets.clone();
+                for (line, list) in presets.chunks(columns).enumerate() {
+                    ui.horizontal(|ui| {
+                        for (column, saved) in list.iter().enumerate() {
+                            let at = line * columns + column;
+                            let response = self.tile(ui, ("preset", at), &saved.name, &saved.look, look == saved.look, wide);
+                            if response.clicked() {
+                                preset = Some(saved.look.clone());
+                            }
+                            response.context_menu(|ui| {
+                                crate::motion::entrance(ui);
+                                ui.add(TextEdit::singleline(&mut self.config.presets[at].name).desired_width(140.).margin(Margin::symmetric(8, 5)));
+                                if ui.button("Delete").animated(ui).clicked() {
+                                    gone = Some(at);
+                                    ui.close();
+                                }
+                            });
+                        }
+                    });
+                }
+                return;
+            }
+            let list: Vec<_> = Effect::ALL.iter().filter(|e| if wanted.is_empty() { e.2 == self.family } else { e.1.to_lowercase().contains(&wanted) }).collect();
             for line in list.chunks(columns) {
                 ui.horizontal(|ui| {
                     for (effect, name, _) in line {
-                        let (rect, response) = ui.push_id(name, |ui| ui.allocate_exact_size(vec2(wide, 66.), Sense::click())).inner;
-                        let on = phase(ui.ctx(), ("effect", name), look.effect == *effect);
-                        let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), ui.style().animation_time);
-                        ui.painter().rect_filled(rect, 11, mix(mix(c.bg, c.hover, 0.25), c.hover, hover.max(on)));
-                        if on > 0. {
-                            ui.painter().rect_stroke(rect, 11, Stroke::new(1.5_f32, c.accent.gamma_multiply(on)), StrokeKind::Inside);
-                        }
-                        let sample = Look { effect: *effect, colors: if on > 0. && !look.colors.is_empty() { look.colors.clone() } else { effect.palette() }, linked: false, size: 0.5, ..look.clone() };
-                        let mut lit = [Rgb::BLACK; 18];
-                        paint(&Look { brightness: 1., ..sample }, &Stage { time, senses: &self.senses, index: 0, total: 1, leds: lit.len() }, &spots(&Shape::Line, lit.len()), &mut lit);
-                        let bar = Rect::from_min_size(rect.min + vec2(10., 11.), vec2(wide - 20., 20.));
-                        band(ui.painter(), bar, 7., |t| mix(Color32::from_rgb(24, 24, 27), color(between(&lit, t, false)), 0.94));
-                        ui.painter().text(pos2(rect.center().x, rect.bottom() - 17.), Align2::CENTER_CENTER, name, FontId::proportional(13.), mix(c.dim, c.fg, on.max(hover)));
-                        response.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, look.effect == *effect, name));
-                        if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                            crate::sound::click();
+                        let on = look.effect == *effect;
+                        let sample = Look { effect: *effect, colors: if on && !look.colors.is_empty() { look.colors.clone() } else { effect.palette() }, size: 0.5, ..look.clone() };
+                        if self.tile(ui, name, name, &sample, on, wide).clicked() {
                             chosen = Some(*effect);
                         }
                     }
                 });
             }
         });
+        if let Some(at) = gone {
+            self.config.presets.remove(at);
+        }
+        if (chosen.is_some() || preset.is_some()) && self.selected.is_empty() {
+            self.config.profile_mut().own.clear();
+        }
+        if let Some(saved) = preset {
+            self.picker = None;
+            self.edit(|look| look.clone_from(&saved));
+        }
         if let Some(effect) = chosen {
-            if self.selected.is_empty() {
-                self.config.profile_mut().own.clear();
-            }
             self.picker = None;
             self.edit(|look| {
                 if !look.effect.colored() || look.colors == look.effect.palette() || look.colors.is_empty() {
@@ -226,7 +303,15 @@ impl App {
             let symbol = self.targets.iter().find(|t| self.selected.contains(&t.key)).map_or("Lightbulb", |t| icon(t.role));
             let (r, _) = ui.allocate_exact_size(vec2(22., 29.), Sense::hover());
             icons::paint(ui.painter(), symbol, r.center(), 17., c.fg);
-            ui.label(RichText::new(name).size(17.));
+            let single = self.targets.iter().find(|t| self.selected.len() == 1 && self.selected.contains(&t.key)).map(|t| match t.part.is_none() && self.devices[t.device].zones.len() == 1 {
+                true => self.devices[t.device].id.clone(),
+                false => t.key.clone(),
+            });
+            if let Some(key) = single {
+                self.rename(ui, &key, &name, 17.);
+            } else {
+                ui.label(RichText::new(name).size(17.));
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let own = self.selected.iter().any(|k| self.config.profile().own.contains_key(k));
                 if own && icons::button(ui, "RefreshCw", "Follow the others", 14., c.dim).clicked() {
@@ -250,16 +335,43 @@ impl App {
                     }
                 });
             };
+            if look.effect == Effect::Paint {
+                row(ui, "Paint", |ui| {
+                    let count = self.targets.iter().map(|t| t.spots.len()).max().unwrap_or(0);
+                    let tint = look.colors.get(self.brush).or(look.colors.first()).copied().unwrap_or(Rgb::WHITE);
+                    for (name, tint) in [("Clear", Rgb::BLACK), ("Fill", tint)] {
+                        if button(ui, name, Kind::Plain).clicked() {
+                            self.edit(|l| l.pixels = vec![tint; count]);
+                        }
+                    }
+                });
+            }
+            if look.effect == Effect::Picture {
+                row(ui, "Picture", |ui| {
+                    if button(ui, "Choose", Kind::Plain).clicked() {
+                        if let Some(file) = rfd::FileDialog::new().add_filter("Picture", &["gif", "png", "jpg", "jpeg", "webp", "bmp"]).pick_file() {
+                            let file = file.to_string_lossy().into_owned();
+                            self.edit(|l| l.file.clone_from(&file));
+                        }
+                    }
+                    if let Some(name) = std::path::Path::new(&look.file).file_name() {
+                        ui.add(Label::new(small(name.to_string_lossy(), c)).truncate());
+                    }
+                });
+            }
             if look.effect.timed() {
                 range(ui, self, "Speed", look.speed, |l, v| l.speed = v);
             }
             if look.effect.sized() {
                 range(ui, self, "Size", look.size, |l, v| l.size = v);
             }
+            if look.effect.aimed() && look.linked && self.config.layout.on {
+                range(ui, self, "Angle", look.angle, |l, v| l.angle = v);
+            }
             if look.effect != Effect::Off {
                 range(ui, self, "Brightness", look.brightness, |l, v| l.brightness = v);
             }
-            if look.effect.sized() || look.effect == Effect::Spectrum {
+            if look.effect.sized() || matches!(look.effect, Effect::Spectrum | Effect::Picture | Effect::Police) {
                 row(ui, "Reverse", |ui| {
                     if switch(ui, look.reverse, "Reverse") {
                         self.edit(|l| l.reverse = !look.reverse);
@@ -292,6 +404,7 @@ impl App {
                 response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("Color {}", at + 1)));
                 if response.clicked() {
                     crate::sound::click();
+                    self.brush = at;
                     self.picker = if open { None } else { Some(Picker::new(at, *tint, rect)) };
                 }
                 if response.secondary_clicked() && look.colors.len() > 1 {
@@ -339,7 +452,33 @@ impl App {
         self.selected.clear();
         self.config.profile_mut().own.clear();
         self.edit(|l| (l.effect, l.colors) = (effect, effect.palette()));
-        self.family = effect.family();
+        (self.family, self.saved) = (effect.family(), false);
+    }
+
+    pub fn rename(&mut self, ui: &mut Ui, key: &str, name: &str, size: f32) {
+        let id = Id::new(("rename", key));
+        let Some(mut text) = ui.data(|d| d.get_temp::<String>(id)) else {
+            if ui.add(Label::new(RichText::new(name).size(size)).truncate().sense(Sense::click())).double_clicked() {
+                ui.data_mut(|d| d.insert_temp(id, name.to_string()));
+            }
+            return;
+        };
+        let field = ui.add(TextEdit::singleline(&mut text).desired_width(150.).margin(Margin::symmetric(8, 5)));
+        if !field.lost_focus() {
+            field.request_focus();
+            ui.data_mut(|d| d.insert_temp(id, text));
+            return;
+        }
+        ui.data_mut(|d| d.remove::<String>(id));
+        let text = text.trim();
+        if ui.input(|i| i.key_pressed(Key::Escape)) || text == name {
+            return;
+        }
+        if text.is_empty() {
+            self.config.names.remove(key);
+        } else {
+            self.config.names.insert(key.into(), text.into());
+        }
     }
 }
 

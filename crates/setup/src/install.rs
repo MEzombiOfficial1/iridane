@@ -18,6 +18,12 @@ const DETACHED: u32 = 0x8;
 
 static PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/payload"));
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Outcome {
+    Done { closed: bool },
+    Canceled,
+}
+
 fn known(id: &windows::core::GUID) -> Result<PathBuf> {
     unsafe {
         let text = SHGetKnownFolderPath(id, KNOWN_FOLDER_FLAG(0), None)?;
@@ -64,21 +70,58 @@ fn patiently(mut work: impl FnMut() -> Result<()>) -> Result<()> {
     work()
 }
 
-fn close() {
+fn close() -> bool {
     if testing() {
-        return;
+        return false;
     }
     unsafe {
-        let Ok(window) = FindWindowW(w!("IridaneTray"), None) else { return };
+        let Ok(window) = FindWindowW(w!("IridaneTray"), None) else { return false };
         let mut pid = 0;
         GetWindowThreadProcessId(window, Some(&mut pid));
-        let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) else { return };
+        let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) else { return false };
         let _ = PostMessageW(window, RegisterWindowMessageW(w!("IridaneQuit")), WPARAM(0), LPARAM(0));
         if WaitForSingleObject(process, 6000).0 != 0 {
             let _ = TerminateProcess(process, 0);
             WaitForSingleObject(process, 2000);
         }
         let _ = CloseHandle(process);
+    }
+    true
+}
+
+fn staged(folder: &Path, name: &str, kind: &str) -> PathBuf {
+    folder.join(format!("{name}.{kind}"))
+}
+
+fn swap(folder: &Path, names: &[String]) -> Result<()> {
+    let mut moved: Vec<(&String, bool)> = vec![];
+    let outcome = names.iter().try_for_each(|name| {
+        let (here, old) = (folder.join(name), staged(folder, name, "old"));
+        let had = here.exists();
+        if had {
+            let _ = std::fs::remove_file(&old);
+            patiently(|| std::fs::rename(&here, &old))?;
+        }
+        moved.push((name, had));
+        patiently(|| std::fs::rename(staged(folder, name, "new"), &here))
+    });
+    if outcome.is_err() {
+        for (name, had) in moved {
+            let _ = std::fs::remove_file(folder.join(name));
+            if had {
+                let _ = patiently(|| std::fs::rename(staged(folder, name, "old"), folder.join(name)));
+            }
+        }
+    }
+    outcome
+}
+
+fn sweep(folder: &Path, names: &[String], kind: &str) {
+    for name in names {
+        let file = staged(folder, name, kind);
+        if file.exists() {
+            let _ = patiently(|| std::fs::remove_file(&file));
+        }
     }
 }
 
@@ -124,45 +167,60 @@ fn register(folder: &Path, size: usize) -> Result<()> {
     Ok(())
 }
 
-pub fn install(update: bool, progress: impl Fn(f32)) -> Result<()> {
+pub fn install(update: bool, progress: impl Fn(f32), go: impl Fn() -> bool) -> Result<Outcome> {
     let folder = folder()?;
-    let files = unpack(PAYLOAD)?;
+    let mut files = unpack(PAYLOAD)?;
     if files.is_empty() {
         return Err(Error::other("this setup was built without the app"));
     }
-    progress(0.15);
-    close();
-    std::fs::create_dir_all(&folder)?;
     let total: usize = files.iter().map(|f| f.1.len()).sum();
+    files.push((REMOVER.into(), std::fs::read(std::env::current_exe()?)?));
+    let whole: usize = files.iter().map(|f| f.1.len()).sum();
+    let names: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
+    progress(0.1);
+    std::fs::create_dir_all(&folder)?;
     let mut done = 0;
-    for (name, data) in &files {
-        std::fs::write(folder.join(format!("{name}.new")), data)?;
+    let written = files.iter().try_for_each(|(name, data)| {
+        std::fs::write(staged(&folder, name, "new"), data)?;
         done += data.len();
-        progress(0.2 + 0.5 * done as f32 / total as f32);
+        progress(0.1 + 0.6 * done as f32 / whole as f32);
+        Ok(())
+    });
+    if written.is_err() || !go() {
+        sweep(&folder, &names, "new");
+        return written.map(|_| Outcome::Canceled);
     }
-    for (name, _) in &files {
-        patiently(|| std::fs::rename(folder.join(format!("{name}.new")), folder.join(name)))?;
+    let closed = close();
+    if let Err(error) = swap(&folder, &names) {
+        sweep(&folder, &names, "new");
+        return Err(error);
     }
-    progress(0.8);
-    let own = std::env::current_exe()?;
-    patiently(|| std::fs::copy(&own, folder.join(REMOVER)).map(drop))?;
+    progress(0.9);
+    sweep(&folder, &names, "old");
     if !testing() {
-        for link in links() {
-            if !update || link.exists() {
-                shortcut(&link, &folder.join(APP))?;
+        let finish = || -> Result<()> {
+            for link in links() {
+                if !update || link.exists() {
+                    shortcut(&link, &folder.join(APP))?;
+                }
             }
+            register(&folder, total)
+        };
+        let finished = finish();
+        if !update {
+            finished?;
         }
-        register(&folder, total)?;
     }
     progress(1.);
-    Ok(())
+    Ok(Outcome::Done { closed })
 }
 
 pub fn uninstall(folder: &Path, progress: impl Fn(f32)) -> Result<()> {
     close();
     progress(0.3);
     let names = unpack(PAYLOAD)?.into_iter().map(|f| f.0);
-    for name in names.chain([REMOVER.to_string()]) {
+    let every = names.chain([REMOVER.to_string()]).flat_map(|name| [format!("{name}.old"), format!("{name}.new"), name]);
+    for name in every {
         let file = folder.join(name);
         if file.exists() {
             patiently(|| std::fs::remove_file(&file))?;
@@ -198,10 +256,28 @@ pub fn step_aside(folder: &Path, silent: bool) -> Result<()> {
     command.creation_flags(DETACHED).current_dir(std::env::temp_dir()).spawn().map(drop)
 }
 
-pub fn launch() {
-    if let Ok(folder) = folder() {
-        let _ = std::process::Command::new(folder.join(APP)).current_dir(folder).creation_flags(DETACHED).spawn();
+pub fn launch() -> Option<u32> {
+    let folder = folder().ok()?;
+    std::process::Command::new(folder.join(APP)).current_dir(folder).creation_flags(DETACHED).spawn().ok().map(|app| app.id())
+}
+
+#[test]
+fn a_failed_swap_keeps_the_old_files() {
+    let folder = std::env::temp_dir().join(format!("iridane-swap-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let names = ["a", "b"].map(String::from);
+    for name in &names {
+        std::fs::write(folder.join(name), "old").unwrap();
     }
+    std::fs::write(staged(&folder, "a", "new"), "new").unwrap();
+    assert!(swap(&folder, &names).is_err());
+    assert!(names.iter().all(|n| std::fs::read(folder.join(n)).unwrap() == b"old"));
+    names.iter().for_each(|n| std::fs::write(staged(&folder, n, "new"), "new").unwrap());
+    swap(&folder, &names).unwrap();
+    sweep(&folder, &names, "old");
+    assert!(names.iter().all(|n| std::fs::read(folder.join(n)).unwrap() == b"new"));
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]

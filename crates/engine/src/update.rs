@@ -34,25 +34,59 @@ fn choose(release: &Value, current: &str) -> Option<Update> {
     })
 }
 
+pub fn supported() -> bool {
+    #[cfg(feature = "demo")]
+    if std::env::var_os("IRIDANE_FEED").is_some() {
+        return true;
+    }
+    std::env::current_exe().is_ok_and(|exe| exe.with_file_name("Uninstall.exe").exists())
+}
+
+#[cfg(feature = "demo")]
+fn rehearsed(size: usize, mut progress: impl FnMut(usize) -> bool) -> Option<Outcome<Vec<u8>>> {
+    let folder = PathBuf::from(std::env::var_os("IRIDANE_FEED")?);
+    for step in 1..=50 {
+        progress(size * step / 50);
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    Some(std::fs::read(folder.join(FILE)).map_err(|e| e.to_string()))
+}
+
 pub fn check() -> Outcome<Option<Update>> {
+    #[cfg(feature = "demo")]
+    if let Some(folder) = std::env::var_os("IRIDANE_FEED") {
+        let data = std::fs::read(PathBuf::from(folder).join("release.json")).map_err(|e| e.to_string())?;
+        return Ok(choose(&serde_json::from_slice(&data).map_err(|e| e.to_string())?, env!("CARGO_PKG_VERSION")));
+    }
     let data = http::secure("api.github.com", 443, RELEASE, false, |_| true)?;
     let release = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
     Ok(choose(&release, env!("CARGO_PKG_VERSION")))
 }
 
 impl Update {
+    fn matches(&self, data: &[u8]) -> bool {
+        data.len() == self.size && Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect::<String>() == self.digest
+    }
+
     pub fn download(&self, mut progress: impl FnMut(f32)) -> Outcome<PathBuf> {
-        let data = http::secure("github.com", 443, &self.path, false, |have| {
-            progress(have as f32 / self.size.max(1) as f32);
-            have <= self.size
-        })?;
-        let digest: String = Sha256::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
-        if data.len() != self.size || digest != self.digest {
-            return Err("the download did not match its checksum".into());
-        }
         let folder = crate::config::folder().join("update");
         let file = folder.join(FILE);
-        std::fs::create_dir_all(&folder).and_then(|_| std::fs::write(&file, data)).map_err(|e| e.to_string())?;
+        if std::fs::read(&file).is_ok_and(|kept| self.matches(&kept)) {
+            return Ok(file);
+        }
+        let step = |have: usize| {
+            progress(have as f32 / self.size.max(1) as f32);
+            have <= self.size
+        };
+        #[cfg(feature = "demo")]
+        let data = if std::env::var_os("IRIDANE_FEED").is_some() { rehearsed(self.size, step).unwrap()? } else { http::secure("github.com", 443, &self.path, false, step)? };
+        #[cfg(not(feature = "demo"))]
+        let data = http::secure("github.com", 443, &self.path, false, step)?;
+        if !self.matches(&data) {
+            return Err("the download did not match its checksum".into());
+        }
+        let partial = folder.join("iridane-setup.part");
+        std::fs::create_dir_all(&folder).and_then(|_| std::fs::write(&partial, data)).and_then(|_| std::fs::rename(&partial, &file)).map_err(|e| e.to_string())?;
         Ok(file)
     }
 }

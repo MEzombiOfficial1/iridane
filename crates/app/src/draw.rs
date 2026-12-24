@@ -62,17 +62,21 @@ fn join(mesh: &mut Mesh, columns: usize, rows: usize) {
 }
 
 fn halo(mesh: &mut Mesh, center: Pos2, radius: f32, tint: Color32) {
+    rings(mesh, center, radius, tint, 1, &[(0.35, 0.42), (0.68, 0.1), (1., 0.)]);
+}
+
+fn rings(mesh: &mut Mesh, center: Pos2, radius: f32, tint: Color32, skip: usize, rings: &[(f32, f32)]) {
     let base = mesh.vertices.len() as u32;
-    let round = ROUND as u32;
+    let round = (ROUND / skip) as u32;
     mesh.colored_vertex(center, tint);
-    for (ring, part) in [(0.35, 0.42), (0.68, 0.1), (1., 0.)] {
-        let shade = tint.gamma_multiply(part);
-        SPOKES.iter().for_each(|way| mesh.colored_vertex(center + *way * radius * ring, shade));
+    for (ring, part) in rings {
+        let shade = tint.gamma_multiply(*part);
+        SPOKES.iter().step_by(skip).for_each(|way| mesh.colored_vertex(center + *way * radius * *ring, shade));
     }
     for i in 0..round {
         let next = (i + 1) % round;
         mesh.add_triangle(base, base + 1 + i, base + 1 + next);
-        for ring in 0..2 {
+        for ring in 0..rings.len() as u32 - 1 {
             let (a, b) = (base + 1 + ring * round + i, base + 1 + ring * round + next);
             mesh.add_triangle(a, a + round, b);
             mesh.add_triangle(b, a + round, b + round);
@@ -196,19 +200,24 @@ fn strip(p: &Painter, r: Rect, colors: &[Rgb]) {
     band(p, bar.shrink(1.5), 6., |t| vivid(between(colors, t, false)));
 }
 
-fn keys(p: &Painter, r: Rect, target: &Target, colors: &[Rgb]) {
-    body(p, r, 10.);
+fn key_places(target: &Target, r: Rect) -> (Vec2, Vec<Pos2>) {
     let inner = r.shrink(8.);
     let across = target.spots.iter().map(|s| (s.y * 20.).round() as i32).collect::<std::collections::BTreeSet<_>>().len().max(1);
     let most = (target.spots.len() as f32 / across as f32).max(1.);
     let columns = if most > 16. { 21. } else { most.ceil() };
     let cell = vec2(inner.width() / columns, inner.height() / across as f32);
+    let place = |spot: &lights::effects::Spot| inner.min + vec2(cell.x * 0.5 + spot.x * (inner.width() - cell.x), cell.y * 0.5 + if across > 1 { spot.y * (inner.height() - cell.y) } else { 0. });
+    (cell, target.spots.iter().map(place).collect())
+}
+
+fn keys(p: &Painter, r: Rect, target: &Target, colors: &[Rgb]) {
+    body(p, r, 10.);
+    let (cell, places) = key_places(target, r);
     let size = (cell - Vec2::splat(2.5)).max(Vec2::splat(2.));
     let mut haze = Mesh::default();
     let mut caps = vec![];
-    for (spot, c) in target.spots.iter().zip(colors) {
-        let at = inner.min + vec2(cell.x * 0.5 + spot.x * (inner.width() - cell.x), cell.y * 0.5 + if across > 1 { spot.y * (inner.height() - cell.y) } else { 0. });
-        halo(&mut haze, at, cell.max_elem() * 1.15, add(*c, 0.16));
+    for (at, c) in places.into_iter().zip(colors) {
+        rings(&mut haze, at, cell.max_elem() * 1.15, add(*c, 0.16), 2, &[(0.45, 0.32), (1., 0.)]);
         caps.push(Shape::rect_filled(Rect::from_center_size(at, size), 2.5, vivid(*c)));
     }
     p.add(Shape::mesh(haze));
@@ -252,18 +261,29 @@ fn mouse(p: &Painter, r: Rect, colors: &[Rgb]) {
 }
 
 pub fn extent(target: &Target) -> Vec2 {
-    let many = target.spots.len();
+    target.size.into()
+}
+
+pub fn nearest(target: &Target, r: Rect, at: Pos2) -> usize {
+    let count = target.spots.len().max(1);
+    let along = |t: f32| (t.clamp(0., 1.) * (count - 1) as f32).round() as usize;
     match target.role {
-        Role::Fan => Vec2::splat(126.),
-        Role::Cooler => Vec2::splat(134.),
-        Role::Strip => vec2(240., 46.),
-        Role::Fixed(Kind::Keyboard) if many > 12 => vec2(330., 122.),
-        Role::Fixed(Kind::Mouse) => vec2(74., 122.),
-        Role::Fixed(Kind::Board) if many > 1 => Vec2::splat(122.),
-        Role::Fixed(_) if many > 60 => vec2(280., 46.),
-        Role::Fixed(_) if many == 1 => vec2(90., 46.),
-        Role::Fixed(_) => vec2(170., 46.),
+        Role::Fan | Role::Cooler => (((at - r.center()).angle() / TAU + 0.25).rem_euclid(1.) * count as f32).round() as usize % count,
+        Role::Fixed(Kind::Keyboard) if count > 12 => {
+            let places = key_places(target, r).1;
+            let far = |i: &usize| places[*i].distance_sq(at);
+            (0..count).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(0)
+        }
+        Role::Fixed(Kind::Mouse | Kind::Board) if count > 1 => along((at.y - r.min.y - r.height() * 0.2) / (r.height() * 0.62)),
+        _ => along((at.x - r.min.x) / r.width()),
     }
+}
+
+pub fn lamps(p: &Painter, lamps: &[(Pos2, Rgb)], size: f32) {
+    let mut haze = Mesh::default();
+    lamps.iter().for_each(|(at, c)| halo(&mut haze, *at, size * 5., add(*c, 0.3)));
+    p.add(Shape::mesh(haze));
+    p.extend(lamps.iter().map(|(at, c)| Shape::circle_filled(*at, size, vivid(*c))));
 }
 
 pub fn light(p: &Painter, r: Rect, target: &Target, colors: &[Rgb], spin: f32) {

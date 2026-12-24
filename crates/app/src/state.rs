@@ -1,3 +1,4 @@
+use crate::updates::{launch, Fresh, Updates};
 use lights::config::{folder, Config};
 use lights::Engine;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
@@ -11,12 +12,15 @@ pub struct Desk {
     config: Mutex<Config>,
     outside: AtomicBool,
     unsaved: Mutex<Option<Instant>>,
+    pub updates: Updates,
     tray: AtomicIsize,
+    gauging: AtomicBool,
+    refused: Mutex<Vec<(u32, u32)>>,
 }
 
 impl Desk {
     pub fn new(config: Config, wake: impl Fn() + Send + Sync + 'static) -> Self {
-        Self { engine: Engine::start(config.clone(), wake), config: Mutex::new(config), outside: AtomicBool::new(false), unsaved: Mutex::new(None), tray: AtomicIsize::new(0) }
+        Self { engine: Engine::start(config.clone(), wake), config: Mutex::new(config), outside: AtomicBool::new(false), unsaved: Mutex::new(None), updates: Updates::default(), tray: AtomicIsize::new(0), gauging: AtomicBool::new(false), refused: Mutex::default() }
     }
 
     pub fn config(&self) -> Config {
@@ -52,6 +56,20 @@ impl Desk {
         Some(SETTLE - age)
     }
 
+    pub fn gauge(&self, on: bool) {
+        if self.gauging.swap(on, Relaxed) != on {
+            self.engine.gauge(on);
+        }
+    }
+
+    pub fn refuse(&self, keys: Vec<(u32, u32)>) {
+        *self.refused.lock().unwrap() = keys;
+    }
+
+    pub fn refused(&self) -> Vec<(u32, u32)> {
+        self.refused.lock().unwrap().clone()
+    }
+
     pub fn set_tray(&self, window: isize) {
         self.tray.store(window, Relaxed);
     }
@@ -65,8 +83,17 @@ impl Desk {
         }
     }
 
-    pub fn quit(&self) -> ! {
+    pub fn apply(&self) {
+        if let (true, Fresh::Ready(_, file)) = (self.config().interface.updates, self.updates.state()) {
+            let _ = launch(&file, true);
+        }
+    }
+
+    pub fn quit(&self, apply: bool) -> ! {
         self.leave();
+        if apply {
+            self.apply();
+        }
         std::process::exit(0)
     }
 }

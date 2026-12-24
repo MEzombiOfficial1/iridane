@@ -20,7 +20,12 @@ fn main() -> ExitCode {
             None => std::env::current_exe().and_then(|exe| install::step_aside(exe.parent().unwrap_or(&exe), silent)),
         }
     } else if silent {
-        install::install(has("--update"), |_| ())
+        let update = has("--update");
+        install::install(update, |_| (), || true).map(|outcome| {
+            if update && outcome == (install::Outcome::Done { closed: true }) {
+                install::launch();
+            }
+        })
     } else {
         window::show(if has("--update") { Mode::Update } else { Mode::Install })
     };

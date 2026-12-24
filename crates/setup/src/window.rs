@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, AtomicU8, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::core::w;
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE as Extent, WPARAM};
+use windows::Win32::Foundation::{BOOL, COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE as Extent, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetMonitorInfoW, MonitorFromPoint, SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -26,11 +26,15 @@ const READY: u8 = 0;
 const WORKING: u8 = 1;
 const DONE: u8 = 2;
 const FAILED: u8 = 3;
+const LOCKED: u8 = 4;
+const CANCELED: u8 = 5;
+const HOLD: f32 = 0.66;
 
 #[derive(Default)]
 struct Work {
     done: AtomicU32,
     stage: AtomicU8,
+    shown: AtomicU32,
 }
 
 #[derive(Default)]
@@ -100,21 +104,80 @@ fn screen(at: POINT) -> (RECT, f32) {
     }
 }
 
+fn number(text: &str, key: &str) -> Option<f32> {
+    let rest = text.split_once(&format!("\"{key}\""))?.1.trim_start().strip_prefix(':')?.trim_start();
+    rest[..rest.find([',', '}', ' ', '\n', '\r']).unwrap_or(rest.len())].parse().ok()
+}
+
+fn last_center(text: &str) -> Option<(f32, f32)> {
+    Some((number(text, "x")? + number(text, "width")? / 2., number(text, "y")? + number(text, "height")? / 2.))
+}
+
+fn data() -> PathBuf {
+    std::env::var_os("IRIDANE_DATA").map_or_else(|| PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("iridane"), PathBuf::from)
+}
+
+fn place(update: bool) -> (i32, i32, f32) {
+    let saved = std::fs::read_to_string(data().join("window.json")).ok().filter(|_| update);
+    let center = saved.as_deref().and_then(last_center);
+    let mut at = POINT::default();
+    match center {
+        Some((x, y)) => at = POINT { x: x as i32, y: y as i32 },
+        None => unsafe {
+            let _ = GetCursorPos(&mut at);
+        },
+    }
+    let (area, scale) = screen(at);
+    let side = (SIZE * scale).round() as i32;
+    let middle = ((area.left + area.right) / 2, (area.top + area.bottom) / 2);
+    let (x, y) = center.map_or(middle, |(x, y)| ((x * scale) as i32, (y * scale) as i32));
+    let fit = |at: i32, from: i32, to: i32| (at - side / 2).min(to - side).max(from);
+    (fit(x, area.left, area.right), fit(y, area.top, area.bottom), scale)
+}
+
+unsafe extern "system" fn find(window: HWND, wanted: LPARAM) -> BOOL {
+    let (wanted, found) = &mut *(wanted.0 as *mut (u32, bool));
+    let (mut pid, mut area) = (0, RECT::default());
+    if IsWindowVisible(window).as_bool() && GetWindowRect(window, &mut area).is_ok() && area.right - area.left > 200 {
+        GetWindowThreadProcessId(window, Some(&mut pid));
+        *found |= pid == *wanted;
+    }
+    (!*found).into()
+}
+
+fn open(pid: u32) -> bool {
+    let mut search = (pid, false);
+    unsafe {
+        let _ = EnumWindows(Some(find), LPARAM(&raw mut search as isize));
+    }
+    search.1
+}
+
+fn commit(work: &Work) -> bool {
+    while work.stage.load(Relaxed) == WORKING && f32::from_bits(work.shown.load(Relaxed)) < HOLD {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    work.stage.compare_exchange(WORKING, LOCKED, Relaxed, Relaxed).is_ok()
+}
+
 fn begin(mode: &Mode, work: &Arc<Work>) {
     work.done.store(0, Relaxed);
     work.stage.store(WORKING, Relaxed);
     let state = work.clone();
+    let gate = work.clone();
     let task: Box<dyn FnOnce(&dyn Fn(f32)) -> Result<()> + Send> = match mode {
         Mode::Remove(folder) => {
             let folder = folder.clone();
             Box::new(move |progress| install::uninstall(&folder, progress))
         }
-        Mode::Update => Box::new(|progress| install::install(true, progress)),
-        Mode::Install => Box::new(|progress| install::install(false, progress)),
+        Mode::Update => Box::new(move |progress| install::install(true, progress, || commit(&gate)).map(drop)),
+        Mode::Install => Box::new(|progress| install::install(false, progress, || true).map(drop)),
     };
     std::thread::spawn(move || {
         let result = task(&|part| state.done.store(part.to_bits(), Relaxed));
-        state.stage.store(if result.is_ok() { DONE } else { FAILED }, Relaxed);
+        if state.stage.load(Relaxed) != CANCELED {
+            state.stage.store(if result.is_ok() { DONE } else { FAILED }, Relaxed);
+        }
     });
 }
 
@@ -173,9 +236,8 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
 pub fn show(mode: Mode) -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let mut cursor = POINT::default();
-        let _ = GetCursorPos(&mut cursor);
-        let (area, mut scale) = screen(cursor);
+        let updating = matches!(mode, Mode::Update);
+        let (x, y, mut scale) = place(updating);
         HAND.with_borrow_mut(|hand| hand.scale = scale);
         let module = GetModuleHandleW(None)?.into();
         let icon = LoadIconW(module, windows::core::PCWSTR(1 as _)).unwrap_or_default();
@@ -184,12 +246,12 @@ pub fn show(mode: Mode) -> Result<()> {
             return Err(Error::last_os_error());
         }
         let side = (SIZE * scale).round() as i32;
-        let (x, y) = ((area.left + area.right - side) / 2, (area.top + area.bottom - side) / 2);
-        let window = CreateWindowExW(WS_EX_LAYERED | WS_EX_APPWINDOW, class.lpszClassName, w!("Iridane Setup"), WS_POPUP, x, y, side, side, None, None, module, None)?;
+        let caption = if updating { w!("Updating Iridane") } else { w!("Iridane Setup") };
+        let window = CreateWindowExW(WS_EX_LAYERED | WS_EX_APPWINDOW, class.lpszClassName, caption, WS_POPUP, x, y, side, side, None, None, module, None)?;
         let mut panel = Panel::new(scale);
         let mut surface = Surface::new(panel.side)?;
         let work = Arc::new(Work::default());
-        if matches!(mode, Mode::Update) {
+        if updating {
             begin(&mode, &work);
         }
 
@@ -197,7 +259,8 @@ pub fn show(mode: Mode) -> Result<()> {
         let start = Instant::now();
         let mut last = start;
         let mut finished: Option<Instant> = None;
-        let mut look = Look { button: f32::from(!matches!(mode, Mode::Update)), ..Default::default() };
+        let mut look = Look { button: 1., label: "Cancel", ..Default::default() };
+        let mut opened: Option<(Instant, Option<u32>)> = None;
         let (mut opacity, mut shown, mut leaving) = (0_f32, false, false);
         loop {
             let mut message = MSG::default();
@@ -216,18 +279,32 @@ pub fn show(mode: Mode) -> Result<()> {
                 surface = Surface::new(panel.side)?;
             }
             let ease = |rate: f32| 1. - (-step * rate).exp();
+            if updating && (clicked || closed) {
+                let _ = work.stage.compare_exchange(WORKING, CANCELED, Relaxed, Relaxed);
+            }
             let real = work.stage.load(Relaxed);
-            let goal = if real == READY { 0. } else { f32::from_bits(work.done.load(Relaxed)).max(look.percent) };
+            let goal = if real == READY || real == CANCELED { 0. } else { f32::from_bits(work.done.load(Relaxed)).max(look.percent) };
             let pull = (goal - look.percent) * ease(5.);
             look.percent += pull.min(step * 0.9);
             if (goal - look.percent).abs() < 0.002 {
                 look.percent = goal;
             }
+            work.shown.store(look.percent.to_bits(), Relaxed);
             let stage = if real == DONE && look.percent < 1. { WORKING } else { real };
             if stage == DONE {
                 finished.get_or_insert(now);
             }
-            if clicked && !leaving {
+            let ended = match stage {
+                DONE => true,
+                FAILED => finished.get_or_insert(now).elapsed() > Duration::from_millis(2500),
+                CANCELED => look.percent == 0.,
+                _ => false,
+            };
+            if updating && ended {
+                let (since, app) = opened.get_or_insert_with(|| (now, install::launch()));
+                leaving |= since.elapsed() > Duration::from_secs(12) || app.is_none_or(open);
+            }
+            if clicked && !leaving && !updating {
                 match stage {
                     READY | FAILED => {
                         look.percent = 0.;
@@ -242,23 +319,22 @@ pub fn show(mode: Mode) -> Result<()> {
                     _ => {}
                 }
             }
-            leaving |= closed && stage != WORKING;
-            if finished.is_some_and(|t| t.elapsed() > Duration::from_millis(700)) && !leaving && !matches!(mode, Mode::Install) {
-                if !removing {
-                    install::launch();
-                }
+            leaving |= closed && stage != WORKING && !updating;
+            if finished.is_some_and(|t| t.elapsed() > Duration::from_millis(700)) && !leaving && removing {
                 leaving = true;
             }
             (look.title, look.note) = match (stage, &mode) {
                 (READY, _) => ("Iridane", Some(env!("CARGO_PKG_VERSION"))),
                 (WORKING, Mode::Install) => ("Installing...", None),
-                (WORKING, Mode::Update) => ("Updating...", None),
+                (CANCELED, _) => ("Canceling...", None),
+                (FAILED, Mode::Update) => ("Update failed", Some("Your version was kept")),
+                (_, Mode::Update) => ("Updating...", None),
                 (WORKING, Mode::Remove(_)) => ("Removing...", None),
                 (DONE, Mode::Remove(_)) => ("Removed", None),
                 (DONE, _) => ("Installed", None),
                 _ => ("Setup failed", Some("Nothing is lost")),
             };
-            if stage != WORKING {
+            if stage != WORKING && !updating {
                 look.label = match (stage, removing) {
                     (READY, false) => "Install",
                     (READY, true) => "Remove",
@@ -267,11 +343,12 @@ pub fn show(mode: Mode) -> Result<()> {
                     _ => "Try again",
                 };
             }
-            let offered = stage != WORKING && (stage != DONE || matches!(mode, Mode::Install));
+            let closable = !updating && stage != WORKING && (stage != DONE || matches!(mode, Mode::Install));
+            let offered = closable || updating && stage == WORKING;
             look.time = start.elapsed().as_secs_f32();
             look.hover += (f32::from(over) - look.hover) * ease(18.);
             look.button += (f32::from(offered) - look.button) * ease(12.);
-            for (value, goal) in [(&mut look.cross, f32::from(cross)), (&mut look.close, f32::from(offered))] {
+            for (value, goal) in [(&mut look.cross, f32::from(cross)), (&mut look.close, f32::from(closable))] {
                 *value += (goal - *value) * ease(16.);
                 if (goal - *value).abs() < 0.01 {
                     *value = goal;
@@ -299,4 +376,10 @@ pub fn show(mode: Mode) -> Result<()> {
         let _ = DestroyWindow(window);
     }
     Ok(())
+}
+
+#[test]
+fn the_window_opens_where_the_app_was() {
+    assert_eq!(last_center(r#"{"x":-1785.0,"y": 128,"width":1600.0,"height":1000.0,"maximized":false}"#), Some((-985., 628.)));
+    assert_eq!(last_center("{}"), None);
 }

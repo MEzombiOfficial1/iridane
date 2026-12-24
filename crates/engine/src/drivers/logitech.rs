@@ -24,6 +24,7 @@ struct Logitech {
     lights: Lights,
     control: Option<(u8, bool)>,
     last: Vec<Rgb>,
+    fresh: Option<std::time::Instant>,
     ready: bool,
 }
 
@@ -158,7 +159,7 @@ pub fn open(candidate: Candidate) -> Outcome<Option<Found>> {
         _ => Kind::Mouse,
     };
     let name = if lower.contains("logi") { label } else { format!("Logitech {label}") };
-    let driver = Logitech { port, lights, control: effects, last: vec![], ready: false };
+    let driver = Logitech { port, lights, control: effects, last: vec![], fresh: None, ready: false };
     Ok(Some(Found { id: String::new(), name, kind, driver: Box::new(driver) }))
 }
 
@@ -203,6 +204,10 @@ impl Driver for Logitech {
             }
             self.last.clear();
             self.ready = true;
+        }
+        if self.fresh.is_none_or(|at| at.elapsed() > Duration::from_secs(3)) {
+            self.last.clear();
+            self.fresh = Some(std::time::Instant::now());
         }
         let colors = &colors[0];
         let changed: Vec<usize> = (0..colors.len()).filter(|i| self.last.get(*i) != Some(&colors[*i])).collect();

@@ -3,10 +3,16 @@ use crate::look::small;
 use crate::motion::{entrance, mix, phase, Animated};
 use crate::{icons, App, Page};
 use eframe::egui::*;
-use lights::config::{Config, Profile};
+use lights::config::{Action, Config, Profile};
 
-const PAGES: [(Page, &str, &str); 4] =
-    [(Page::Lights, "Lightbulb", "Lights"), (Page::Sync, "AudioLines", "Sync"), (Page::Devices, "Plug", "Devices"), (Page::Settings, "Settings2", "Settings")];
+const PAGES: [(Page, &str, &str); 6] = [
+    (Page::Lights, "Lightbulb", "Lights"),
+    (Page::Layout, "LayoutGrid", "Layout"),
+    (Page::Sync, "AudioLines", "Sync"),
+    (Page::Automation, "Clock", "Automation"),
+    (Page::Devices, "Plug", "Devices"),
+    (Page::Settings, "Settings2", "Settings"),
+];
 
 fn free(config: &Config, wanted: &str) -> String {
     let taken = |name: &str| config.profiles.iter().any(|p| p.name == name);
@@ -41,6 +47,7 @@ impl App {
             if self.entry(ui, name, icon, name, self.page == page).clicked() {
                 self.page = page;
                 self.picker = None;
+                self.capture = None;
             }
         }
         ui.add_space(14.);
@@ -80,6 +87,12 @@ impl App {
                     let name = free(&self.config, &name);
                     let old = std::mem::replace(&mut self.config.profiles[at].name, name.clone());
                     self.config.rules.iter_mut().filter(|r| r.profile == old).for_each(|r| r.profile = name.clone());
+                    self.config.playlist.profiles.iter_mut().filter(|p| **p == old).for_each(|p| p.clone_from(&name));
+                    for routine in &mut self.config.routines {
+                        if routine.then == Action::Profile(old.clone()) {
+                            routine.then = Action::Profile(name.clone());
+                        }
+                    }
                 }
                 continue;
             }
@@ -134,6 +147,8 @@ impl App {
             Some((at, "Delete")) => {
                 let gone = self.config.profiles.remove(at);
                 self.config.rules.retain(|r| r.profile != gone.name);
+                self.config.playlist.profiles.retain(|p| *p != gone.name);
+                self.config.routines.retain(|r| r.then != Action::Profile(gone.name.clone()));
                 if self.config.active >= at && self.config.active > 0 {
                     self.config.active -= 1;
                 }
