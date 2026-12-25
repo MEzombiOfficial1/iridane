@@ -272,9 +272,9 @@ impl Runtime {
 
     fn arrange(&mut self) {
         self.targets = plan(&self.config, &self.config.profiles[self.profile], &self.devices);
-        let uses = |list: &[Effect]| self.config.on && self.targets.iter().any(|t| list.contains(&t.look.effect));
-        self.sensors.need(uses(&[Effect::Screen]), uses(&[Effect::Spectrum, Effect::Beat, Effect::Meter]), &self.config.sync);
-        self.sensors.gauge(self.gauge || uses(&[Effect::Graphics, Effect::Heat]));
+        let uses = |wanted: fn(Effect) -> bool| self.config.on && self.targets.iter().any(|t| wanted(t.look.effect));
+        self.sensors.need(uses(Effect::sees), uses(Effect::hears), &self.config.sync);
+        self.sensors.gauge(self.gauge || uses(|e| matches!(e, Effect::Graphics | Effect::Heat)));
     }
 
     fn publish(&mut self) {

@@ -1,6 +1,8 @@
-use crate::effects::{HIGH, WIDE};
+use crate::eye::Color;
 use std::time::Duration;
 use windows::core::{Interface, Result};
+use windows::Win32::Devices::Display::*;
+use windows::Win32::Foundation::{ERROR_SUCCESS, RECT};
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -23,24 +25,77 @@ pub struct Screen {
     context: ID3D11DeviceContext,
     duplication: IDXGIOutputDuplication,
     copy: Option<Copy>,
+    linear: [f32; 256],
+    pub pixels: Vec<Color>,
+    pub size: (usize, usize),
 }
 
-pub fn monitors() -> usize {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Monitor {
+    pub name: String,
+    pub place: [f32; 4],
+}
+
+fn text(wide: &[u16]) -> String {
+    String::from_utf16_lossy(&wide[..wide.iter().position(|c| *c == 0).unwrap_or(wide.len())])
+}
+
+unsafe fn names() -> Vec<(String, String)> {
+    let (mut paths, mut modes) = (0, 0);
+    if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes) != ERROR_SUCCESS {
+        return vec![];
+    }
+    let mut path = vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize];
+    let mut mode = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
+    if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut paths, path.as_mut_ptr(), &mut modes, mode.as_mut_ptr(), None) != ERROR_SUCCESS {
+        return vec![];
+    }
+    path.truncate(paths as usize);
+    path.iter()
+        .filter_map(|p| {
+            let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+            source.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, size: size_of_val(&source) as u32, adapterId: p.sourceInfo.adapterId, id: p.sourceInfo.id };
+            let mut target = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
+            target.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, size: size_of_val(&target) as u32, adapterId: p.targetInfo.adapterId, id: p.targetInfo.id };
+            let known = DisplayConfigGetDeviceInfo(&mut source.header) == 0 && DisplayConfigGetDeviceInfo(&mut target.header) == 0;
+            known.then(|| (text(&source.viewGdiDeviceName), text(&target.monitorFriendlyDeviceName)))
+        })
+        .collect()
+}
+
+pub fn monitors() -> Vec<Monitor> {
     unsafe {
-        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return 0 };
-        outputs(&factory).len()
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return vec![] };
+        let names = names();
+        outputs(&factory)
+            .into_iter()
+            .enumerate()
+            .map(|(at, (.., shape))| {
+                let known = names.iter().find(|n| n.0 == text(&shape.DeviceName) && !n.1.is_empty());
+                let RECT { left, top, right, bottom } = shape.DesktopCoordinates;
+                Monitor { name: known.map_or(format!("Monitor {}", at + 1), |n| n.1.clone()), place: [left, top, right - left, bottom - top].map(|v| v as f32) }
+            })
+            .collect()
     }
 }
 
-unsafe fn outputs(factory: &IDXGIFactory1) -> Vec<(IDXGIAdapter1, IDXGIOutput)> {
+unsafe fn outputs(factory: &IDXGIFactory1) -> Vec<(IDXGIAdapter1, IDXGIOutput, DXGI_OUTPUT_DESC)> {
     let mut list = vec![];
     for a in 0.. {
         let Ok(adapter) = factory.EnumAdapters1(a) else { break };
         for o in 0.. {
             let Ok(output) = adapter.EnumOutputs(o) else { break };
-            list.push((adapter.clone(), output));
+            if let Ok(shape) = output.GetDesc() {
+                if shape.AttachedToDesktop.as_bool() {
+                    list.push((adapter.clone(), output, shape));
+                }
+            }
         }
     }
+    list.sort_by_key(|(.., shape)| {
+        let RECT { left, top, .. } = shape.DesktopCoordinates;
+        ((left, top) != (0, 0), left, top)
+    });
     list
 }
 
@@ -58,12 +113,12 @@ impl Screen {
             if list.is_empty() {
                 return Err(DXGI_ERROR_NOT_FOUND.into());
             }
-            let (adapter, output) = list.swap_remove(monitor.min(list.len() - 1));
+            let (adapter, output, _) = list.swap_remove(monitor.min(list.len() - 1));
             let (mut device, mut context) = (None, None);
             D3D11CreateDevice(&adapter, D3D_DRIVER_TYPE_UNKNOWN, None, D3D11_CREATE_DEVICE_BGRA_SUPPORT, None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut context))?;
             let (device, context) = (device.unwrap(), context.unwrap());
             let duplication = output.cast::<IDXGIOutput1>()?.DuplicateOutput(&device)?;
-            Ok(Self { device, context, duplication, copy: None })
+            Ok(Self { device, context, duplication, copy: None, linear: std::array::from_fn(|i| (i as f32 / 255.).powf(2.2)), pixels: vec![], size: (0, 0) })
         }
     }
 
@@ -92,20 +147,20 @@ impl Screen {
         Ok(Copy { small, view: view.unwrap(), readable: readable.unwrap(), width: width as usize, height: height as usize, level, format: shape.Format })
     }
 
-    pub fn read(&mut self, wait: Duration, out: &mut [[f32; 3]]) -> Result<bool> {
+    pub fn read(&mut self, wait: Duration) -> Result<bool> {
         unsafe {
             let (mut info, mut resource) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
             match self.duplication.AcquireNextFrame(wait.as_millis() as u32, &mut info, &mut resource) {
                 Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(false),
                 other => other?,
             }
-            let done = if info.LastPresentTime == 0 { Ok(false) } else { self.take(resource.unwrap(), out).map(|_| true) };
+            let done = if info.LastPresentTime == 0 { Ok(false) } else { self.take(resource.unwrap()).map(|_| true) };
             self.duplication.ReleaseFrame()?;
             done
         }
     }
 
-    unsafe fn take(&mut self, resource: IDXGIResource, out: &mut [[f32; 3]]) -> Result<()> {
+    unsafe fn take(&mut self, resource: IDXGIResource) -> Result<()> {
         let source: ID3D11Texture2D = resource.cast()?;
         if self.copy.is_none() {
             self.copy = Some(self.prepare(&source)?);
@@ -117,37 +172,26 @@ impl Screen {
         let mut map = D3D11_MAPPED_SUBRESOURCE::default();
         self.context.Map(&copy.readable, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
         let wide = copy.format == DXGI_FORMAT_R16G16B16A16_FLOAT;
-        let mut sums = vec![([0f32; 3], 0f32); WIDE * HIGH];
+        self.pixels.clear();
         for y in 0..copy.height {
             let row = map.pData.cast::<u8>().add(y * map.RowPitch as usize);
             for x in 0..copy.width {
-                let color = if wide {
+                self.pixels.push(if wide {
                     let at = row.cast::<u16>().add(x * 4);
-                    [0, 1, 2].map(|c| half(*at.add(c)).min(1.).powf(1. / 2.2))
+                    let color = [0, 1, 2].map(|c| half(*at.add(c)));
+                    let over = color[0].max(color[1]).max(color[2]).max(1.);
+                    color.map(|c| c / over)
                 } else {
                     let at = row.add(x * 4);
                     let order = if copy.format == DXGI_FORMAT_R8G8B8A8_UNORM { [0, 1, 2] } else { [2, 1, 0] };
-                    order.map(|c| *at.add(c) as f32 / 255.)
-                };
-                let cell = &mut sums[(y * HIGH / copy.height) * WIDE + x * WIDE / copy.width];
-                let weight = 0.2 + color.iter().fold(0., |a: f32, b| a.max(*b));
-                (0..3).for_each(|c| cell.0[c] += color[c] * weight);
-                cell.1 += weight;
+                    order.map(|c| self.linear[*at.add(c) as usize])
+                });
             }
         }
         self.context.Unmap(&copy.readable, 0);
-        for (cell, (sum, weight)) in out.iter_mut().zip(sums) {
-            if weight > 0. {
-                *cell = sum.map(|c| c / weight);
-            }
-        }
+        self.size = (copy.width, copy.height);
         Ok(())
     }
-}
-
-pub fn enrich(color: [f32; 3], saturation: f32) -> [f32; 3] {
-    let gray = color[0] * 0.299 + color[1] * 0.587 + color[2] * 0.114;
-    color.map(|c| (gray + (c - gray) * saturation).clamp(0., 1.).powf(1.25))
 }
 
 #[test]

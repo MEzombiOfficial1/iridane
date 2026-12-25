@@ -15,6 +15,7 @@ mod instance;
 mod lights_page;
 mod layout;
 mod look;
+mod monitors;
 mod motion;
 mod pace;
 mod picker;
@@ -78,7 +79,7 @@ pub struct App {
     picker: Option<picker::Picker>,
     naming: Option<(usize, String)>,
     address: String,
-    monitors: usize,
+    monitors: monitors::Monitors,
     starts: bool,
     page: Page,
     sidebar: bool,
@@ -136,7 +137,7 @@ impl App {
             picker: None,
             naming: None,
             address: String::new(),
-            monitors: lights::screen::monitors(),
+            monitors: Default::default(),
             starts: lights::system::starts(),
             page: Page::Lights,
             sidebar: true,

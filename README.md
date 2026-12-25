@@ -14,11 +14,12 @@ Close iCUE, Armoury Crate, MSI Center and similar apps first. Two programs writi
 
 ## What it does
 
-- 36 effects, with your own colors, speed, size and direction. Save the ones you like.
+- 97 effects, with your own colors, speed, size and direction. Save the ones you like.
 - One look for everything, or a different one for each fan
 - Paint single LEDs, or play a picture or GIF across the lights
 - A layout page where you place your devices like they sit on your desk, so effects flow across all of them
 - Lights that follow your screen, your music, or CPU, memory and GPU load
+- Screen matching for the monitor you pick. Colors take as much room on your lights as they do on the screen, dark scenes stay dark, and movie bars are skipped.
 - Your health, death and wins in Counter-Strike 2, Dota 2 and League of Legends, plus flashbangs, fire and the bomb timer in CS2
 - Profiles that switch when a program starts, playlists that change on a timer
 - Routines: a hotkey, a time, a program, idle or a locked PC can change the profile, the brightness or turn the lights off

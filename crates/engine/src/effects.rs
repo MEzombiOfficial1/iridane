@@ -1,7 +1,9 @@
 use crate::config::Look;
 use crate::device::{Rgb, Shape};
+use crate::eye::{Tone, TONES};
 use crate::games::Match;
 use crate::picture;
+use crate::shows::View;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 
@@ -48,6 +50,67 @@ pub enum Effect {
     Memory,
     Graphics,
     Heat,
+    Sunset,
+    Nebula,
+    Galaxy,
+    Fireflies,
+    Snowfall,
+    Moonlight,
+    Silk,
+    Bloom,
+    Pastel,
+    Zen,
+    Tide,
+    Embers,
+    Forest,
+    Sakura,
+    Opal,
+    Drift,
+    Duet,
+    Frost,
+    Starlight,
+    Clouds,
+    Velvet,
+    Halo,
+    Honey,
+    Mirage,
+    Prism,
+    Lantern,
+    Orbit,
+    Collide,
+    Meteor,
+    Bounce,
+    Stack,
+    Wipe,
+    Radar,
+    Vortex,
+    Glitch,
+    Neon,
+    Matrix,
+    Warp,
+    Fireworks,
+    Bubbles,
+    Candy,
+    Disco,
+    Tornado,
+    Sonar,
+    Helix,
+    Laser,
+    Snake,
+    Marquee,
+    Checker,
+    Kaleido,
+    Shockwave,
+    Pendulum,
+    Loading,
+    Traffic,
+    Splash,
+    Ribbon,
+    Edges,
+    Mood,
+    Flow,
+    Dance,
+    Thump,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,7 +121,7 @@ pub enum Family {
 }
 
 impl Effect {
-    pub const ALL: [(Self, &'static str, Family); 36] = [
+    pub const ALL: [(Self, &'static str, Family); 97] = [
         (Self::Static, "Static", Family::Calm),
         (Self::Gradient, "Gradient", Family::Calm),
         (Self::Breathe, "Breathe", Family::Calm),
@@ -69,6 +132,32 @@ impl Effect {
         (Self::Ocean, "Ocean", Family::Calm),
         (Self::Lava, "Lava", Family::Calm),
         (Self::Candle, "Candle", Family::Calm),
+        (Self::Sunset, "Sunset", Family::Calm),
+        (Self::Nebula, "Nebula", Family::Calm),
+        (Self::Galaxy, "Galaxy", Family::Calm),
+        (Self::Fireflies, "Fireflies", Family::Calm),
+        (Self::Snowfall, "Snowfall", Family::Calm),
+        (Self::Moonlight, "Moonlight", Family::Calm),
+        (Self::Silk, "Silk", Family::Calm),
+        (Self::Bloom, "Bloom", Family::Calm),
+        (Self::Pastel, "Pastel", Family::Calm),
+        (Self::Zen, "Zen", Family::Calm),
+        (Self::Tide, "Tide", Family::Calm),
+        (Self::Embers, "Embers", Family::Calm),
+        (Self::Forest, "Forest", Family::Calm),
+        (Self::Sakura, "Sakura", Family::Calm),
+        (Self::Opal, "Opal", Family::Calm),
+        (Self::Drift, "Drift", Family::Calm),
+        (Self::Duet, "Duet", Family::Calm),
+        (Self::Frost, "Frost", Family::Calm),
+        (Self::Starlight, "Starlight", Family::Calm),
+        (Self::Clouds, "Clouds", Family::Calm),
+        (Self::Velvet, "Velvet", Family::Calm),
+        (Self::Halo, "Halo", Family::Calm),
+        (Self::Honey, "Honey", Family::Calm),
+        (Self::Mirage, "Mirage", Family::Calm),
+        (Self::Prism, "Prism", Family::Calm),
+        (Self::Lantern, "Lantern", Family::Calm),
         (Self::Daylight, "Daylight", Family::Calm),
         (Self::Paint, "Paint", Family::Calm),
         (Self::Off, "Off", Family::Calm),
@@ -86,11 +175,46 @@ impl Effect {
         (Self::Pinwheel, "Pinwheel", Family::Motion),
         (Self::Confetti, "Confetti", Family::Motion),
         (Self::Police, "Police", Family::Motion),
+        (Self::Orbit, "Orbit", Family::Motion),
+        (Self::Collide, "Collide", Family::Motion),
+        (Self::Meteor, "Meteor", Family::Motion),
+        (Self::Bounce, "Bounce", Family::Motion),
+        (Self::Stack, "Stack", Family::Motion),
+        (Self::Wipe, "Wipe", Family::Motion),
+        (Self::Radar, "Radar", Family::Motion),
+        (Self::Vortex, "Vortex", Family::Motion),
+        (Self::Glitch, "Glitch", Family::Motion),
+        (Self::Neon, "Neon", Family::Motion),
+        (Self::Matrix, "Matrix", Family::Motion),
+        (Self::Warp, "Warp", Family::Motion),
+        (Self::Fireworks, "Fireworks", Family::Motion),
+        (Self::Bubbles, "Bubbles", Family::Motion),
+        (Self::Candy, "Candy", Family::Motion),
+        (Self::Disco, "Disco", Family::Motion),
+        (Self::Tornado, "Tornado", Family::Motion),
+        (Self::Sonar, "Sonar", Family::Motion),
+        (Self::Helix, "Helix", Family::Motion),
+        (Self::Laser, "Laser", Family::Motion),
+        (Self::Snake, "Snake", Family::Motion),
+        (Self::Marquee, "Marquee", Family::Motion),
+        (Self::Checker, "Checker", Family::Motion),
+        (Self::Kaleido, "Kaleidoscope", Family::Motion),
+        (Self::Shockwave, "Shockwave", Family::Motion),
+        (Self::Pendulum, "Pendulum", Family::Motion),
+        (Self::Loading, "Loading", Family::Motion),
+        (Self::Traffic, "Traffic", Family::Motion),
+        (Self::Splash, "Splash", Family::Motion),
+        (Self::Ribbon, "Ribbon", Family::Motion),
         (Self::Picture, "Picture", Family::Motion),
         (Self::Screen, "Screen", Family::Live),
+        (Self::Edges, "Screen edges", Family::Live),
+        (Self::Mood, "Screen mood", Family::Live),
+        (Self::Flow, "Screen flow", Family::Live),
         (Self::Spectrum, "Spectrum", Family::Live),
         (Self::Beat, "Beat", Family::Live),
         (Self::Meter, "Meter", Family::Live),
+        (Self::Dance, "Dance", Family::Live),
+        (Self::Thump, "Thump", Family::Live),
         (Self::Load, "CPU load", Family::Live),
         (Self::Memory, "Memory", Family::Live),
         (Self::Graphics, "GPU load", Family::Live),
@@ -121,13 +245,68 @@ impl Effect {
             Self::Load | Self::Memory | Self::Graphics | Self::Heat => &[0x22d3ee, 0x34d399, 0xfbbf24, 0xff2d2d],
             Self::Spectrum | Self::Meter => &[0x22d3ee, 0x6366f1, 0xf43f5e],
             Self::Beat | Self::Comet | Self::Spin => &[0x22d3ee, 0xe879f9],
+            Self::Sunset => &[0x2b0a5c, 0xff2e63, 0xff8a2b, 0xffd166],
+            Self::Nebula => &[0x1b0b5e, 0x8a2be2, 0xff3d9a, 0x22b8ff],
+            Self::Galaxy => &[0x3a1cff, 0xa020f0, 0xff4fd8],
+            Self::Fireflies => &[0xffd23f, 0x0c3b1e],
+            Self::Snowfall => &[0xffffff, 0x1d5fa8],
+            Self::Moonlight => &[0xdbe8ff, 0x14245c],
+            Self::Silk => &[0xff5fa2, 0x9b5cff, 0x4cc9f0],
+            Self::Bloom => &[0xff4d8d, 0xffb3c6, 0xa45cff],
+            Self::Zen => &[0x2dd4bf, 0x60a5fa, 0xa78bfa],
+            Self::Tide => &[0x0051a8, 0x00a6d6, 0x7ff5e8],
+            Self::Embers => &[0x5c0a00, 0xff3300, 0xffb000],
+            Self::Forest => &[0x04360f, 0x1f9d3a, 0xb7f04a],
+            Self::Sakura => &[0xffb7d5, 0xff6fa8, 0xffe3ee],
+            Self::Drift => &[0x22d3ee, 0x818cf8, 0xf472b6, 0xfb923c],
+            Self::Duet => &[0xff3d81, 0x2d7dff],
+            Self::Frost => &[0x0b4fd6, 0x48cfff, 0xd6f6ff],
+            Self::Starlight => &[0xfff1d0, 0x0a1a5c],
+            Self::Clouds => &[0x1e78ff, 0xeaf4ff],
+            Self::Velvet => &[0xb0003a],
+            Self::Halo => &[0x5b21ff, 0xffd9a0],
+            Self::Honey => &[0xb34700, 0xff9d00, 0xffd84d],
+            Self::Mirage => &[0xff7b54, 0xffd56f, 0x2ec4b6],
+            Self::Lantern => &[0xff8c1a, 0xff3b0a],
+            Self::Orbit => &[0x22d3ee, 0xf43f5e, 0xa3e635],
+            Self::Collide => &[0xff2d55, 0x2d8cff],
+            Self::Meteor => &[0xff8a1f, 0x7a1cff],
+            Self::Bounce => &[0x34d399, 0xfbbf24, 0xf472b6],
+            Self::Stack => &[0x06b6d4, 0x8b5cf6, 0xf43f5e],
+            Self::Wipe => &[0xff2d55, 0xffb020, 0x22d3ee, 0x7c4dff],
+            Self::Radar => &[0x00ff66, 0xffef5c],
+            Self::Vortex => &[0x6d28d9, 0x22d3ee, 0xf0abfc],
+            Self::Glitch => &[0x00f0ff, 0xff00aa, 0xf8ff3a],
+            Self::Neon => &[0xff2bd6, 0x00e5ff],
+            Self::Matrix => &[0x00ff41, 0x006b1c],
+            Self::Warp => &[0x60a5fa, 0xc4b5fd, 0xffffff],
+            Self::Fireworks => &[0xff3b3b, 0xffd23f, 0x3bff9d, 0x4d9bff, 0xff5cf0],
+            Self::Bubbles => &[0x7df9ff, 0x0052cc],
+            Self::Candy => &[0xff1f3d, 0xfff5f5],
+            Self::Disco => &[0xff0055, 0xffcc00, 0x00e676, 0x00b0ff, 0xd500f9],
+            Self::Tornado => &[0x64748b, 0x38bdf8, 0xe0f2fe],
+            Self::Sonar => &[0x14f1c6, 0x0a7bff],
+            Self::Helix => &[0x00d4ff, 0xff3d9a],
+            Self::Laser => &[0xff1744, 0x00e676, 0x2979ff],
+            Self::Snake => &[0xa3e635, 0x16a34a, 0x064e3b],
+            Self::Marquee => &[0xffc857, 0xff5d5d],
+            Self::Checker => &[0x8b5cf6, 0xfb923c],
+            Self::Kaleido => &[0xf43f5e, 0xfacc15, 0x22d3ee, 0xa855f7],
+            Self::Shockwave => &[0x38bdf8, 0xf472b6, 0xfacc15],
+            Self::Pendulum => &[0xfacc15, 0x3b82f6],
+            Self::Loading => &[0x38bdf8, 0xa78bfa, 0xf472b6],
+            Self::Traffic => &[0xff2020, 0xfff2d6],
+            Self::Splash => &[0xff4d6d, 0xffbe0b, 0x06d6a0, 0x3a86ff, 0x8338ec],
+            Self::Ribbon => &[0xec4899, 0x8b5cf6, 0x06b6d4],
+            Self::Dance => &[0xf43f5e, 0x8b5cf6, 0x22d3ee, 0xfacc15],
+            Self::Thump => &[0xff2d55, 0x7c3aed],
             _ => &[0x38bdf8, 0x8b5cf6, 0xf43f5e],
         };
         colors.iter().map(|c| Rgb::hex(*c)).collect()
     }
 
     pub fn colored(self) -> bool {
-        !matches!(self, Self::Cycle | Self::Rainbow | Self::Screen | Self::Off | Self::Daylight | Self::Picture)
+        !matches!(self, Self::Cycle | Self::Rainbow | Self::Screen | Self::Off | Self::Daylight | Self::Picture | Self::Pastel | Self::Opal | Self::Prism | Self::Edges | Self::Mood | Self::Flow)
     }
 
     pub fn moving(self) -> bool {
@@ -139,17 +318,35 @@ impl Effect {
     }
 
     pub fn sized(self) -> bool {
-        matches!(self, Self::Gradient | Self::Rainbow | Self::Wave | Self::Spin | Self::Comet | Self::Chase | Self::Scanner | Self::Ripple | Self::Twinkle | Self::Rain | Self::Fire | Self::Aurora | Self::Plasma | Self::Ocean | Self::Lava | Self::Confetti | Self::Pinwheel)
+        matches!(self, Self::Gradient | Self::Rainbow | Self::Wave | Self::Spin | Self::Comet | Self::Chase | Self::Scanner | Self::Ripple | Self::Twinkle | Self::Rain | Self::Fire | Self::Aurora | Self::Plasma | Self::Ocean | Self::Lava | Self::Confetti | Self::Pinwheel) || self.fresh() && !matches!(self, Self::Zen | Self::Drift | Self::Lantern | Self::Disco | Self::Marquee | Self::Neon)
+    }
+
+    pub fn themed(self) -> bool {
+        self as u32 >= Self::Sunset as u32
+    }
+
+    fn fresh(self) -> bool {
+        self.family() != Family::Live && self.themed()
+    }
+
+    pub fn sees(self) -> bool {
+        matches!(self, Self::Screen | Self::Edges | Self::Mood | Self::Flow)
+    }
+
+    pub fn hears(self) -> bool {
+        matches!(self, Self::Spectrum | Self::Beat | Self::Meter | Self::Dance | Self::Thump)
     }
 
     pub fn aimed(self) -> bool {
-        matches!(self, Self::Gradient | Self::Rainbow | Self::Wave | Self::Spin | Self::Comet | Self::Chase | Self::Scanner | Self::Aurora | Self::Ocean | Self::Fire | Self::Spectrum | Self::Meter)
+        matches!(self, Self::Gradient | Self::Rainbow | Self::Wave | Self::Spin | Self::Comet | Self::Chase | Self::Scanner | Self::Aurora | Self::Ocean | Self::Fire | Self::Spectrum | Self::Meter | Self::Galaxy | Self::Moonlight | Self::Silk | Self::Pastel | Self::Duet | Self::Mirage | Self::Prism | Self::Meteor | Self::Wipe | Self::Vortex | Self::Candy | Self::Tornado | Self::Helix | Self::Laser | Self::Snake | Self::Kaleido | Self::Traffic | Self::Ribbon | Self::Sonar | Self::Flow | Self::Dance)
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct Senses {
     pub screen: Vec<[f32; 3]>,
+    pub tones: [Tone; TONES],
+    pub mood: [f32; 3],
     pub bands: [f32; BANDS],
     pub level: f32,
     pub bass: f32,
@@ -163,7 +360,18 @@ pub struct Senses {
 
 impl Default for Senses {
     fn default() -> Self {
-        Self { screen: vec![[0.; 3]; WIDE * HIGH], bands: [0.; BANDS], level: 0., bass: 0., load: 0., memory: 0., graphics: 0., heat: 0., hour: 12., game: None }
+        Self { screen: vec![[0.; 3]; WIDE * HIGH], tones: Default::default(), mood: [0.; 3], bands: [0.; BANDS], level: 0., bass: 0., load: 0., memory: 0., graphics: 0., heat: 0., hour: 12., game: None }
+    }
+}
+
+impl Senses {
+    pub fn example(time: f64) -> Self {
+        let turn = (time * 0.05).fract() as f32;
+        let beat = (-(time * 1.8).fract() as f32 * 4.).exp();
+        let tones = [0.58, 0.78, 0.93, 0.08].map(|hue| Rgb::hsv(hue + turn, 0.85, 1.)).map(|c| Tone { color: [c.0, c.1, c.2].map(|v| v as f32 / 255.), share: 0.25 });
+        let screen = (0..WIDE * HIGH).map(|i| Rgb::hsv(0.5 + (i % WIDE) as f32 / WIDE as f32 * 0.55 + turn, 0.8, 0.55 + 0.45 * noise((i % WIDE) as f32 * 0.3 + turn * 40., (i / WIDE) as f32 * 0.3))).map(|c| [c.0, c.1, c.2].map(|v| v as f32 / 255.)).collect();
+        let bands = std::array::from_fn(|i| (noise(i as f32 * 0.7, (time * 3. % 4096.) as f32) * 0.8 + beat * 0.4 * (1. - i as f32 / BANDS as f32)).min(1.));
+        Self { screen, mood: tones[0].color, tones, bands, level: 0.35 + 0.5 * beat, bass: beat, load: 0.45, memory: 0.6, graphics: 0.7, heat: 62., ..Default::default() }
     }
 }
 
@@ -190,7 +398,7 @@ pub fn spots(shape: &Shape, count: usize) -> Vec<Spot> {
     }
 }
 
-fn blend(colors: &[Rgb], at: f32, wrap: bool) -> Rgb {
+pub fn blend(colors: &[Rgb], at: f32, wrap: bool) -> Rgb {
     match colors {
         [] => Rgb::BLACK,
         [one] => *one,
@@ -203,14 +411,37 @@ fn blend(colors: &[Rgb], at: f32, wrap: bool) -> Rgb {
     }
 }
 
-fn hash(x: i32, y: i32) -> f32 {
+pub fn solid(color: [f32; 3]) -> Rgb {
+    let [r, g, b] = color.map(|c| (c * 255.).clamp(0., 255.) as u8);
+    Rgb(r, g, b)
+}
+
+pub fn mosaic(tones: &[Tone; TONES], at: f32) -> Rgb {
+    let seen: f32 = tones.iter().map(|t| t.share).sum();
+    let parts = tones.iter().map(|t| (t.color, t.share.max(0.).powf(0.75))).chain([([0.; 3], (1. - seen).max(0.).powf(0.75))]);
+    let parts: Vec<_> = parts.collect();
+    let whole = parts.iter().map(|p| p.1).sum::<f32>().max(0.001);
+    const TAPS: usize = 7;
+    let mut sum = [0.; 3];
+    for tap in 0..TAPS {
+        let mut left = (at + (tap as f32 / (TAPS - 1) as f32 - 0.5) * 0.1).rem_euclid(1.) * whole;
+        let color = parts.iter().find(|p| {
+            left -= p.1;
+            left <= 0.
+        });
+        (0..3).for_each(|c| sum[c] += color.map_or(0., |p| p.0[c]) / TAPS as f32);
+    }
+    solid(sum)
+}
+
+pub fn hash(x: i32, y: i32) -> f32 {
     let mut n = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77);
     n = (n ^ (n >> 15)).wrapping_mul(0x2c1b_3c6d);
     n = (n ^ (n >> 12)).wrapping_mul(0x297a_2d39);
     (n ^ (n >> 15)) as f32 / u32::MAX as f32
 }
 
-fn noise(x: f32, y: f32) -> f32 {
+pub fn noise(x: f32, y: f32) -> f32 {
     let (ix, iy) = (x.floor() as i32, y.floor() as i32);
     let ease = |t: f32| t * t * (3. - 2. * t);
     let (fx, fy) = (ease(x - x.floor()), ease(y - y.floor()));
@@ -218,7 +449,7 @@ fn noise(x: f32, y: f32) -> f32 {
     row(0) + (row(1) - row(0)) * fy
 }
 
-fn fall(distance: f32, reach: f32) -> f32 {
+pub fn fall(distance: f32, reach: f32) -> f32 {
     (1. - distance / reach.max(0.001)).clamp(0., 1.)
 }
 
@@ -237,7 +468,7 @@ fn daylight(hour: f32) -> Rgb {
     Rgb::hex(from.1).mix(Rgb::hex(to.1), (hour - from.0) / (to.0 - from.0))
 }
 
-fn sample(cells: &[[f32; 3]], spot: Spot, index: usize) -> Rgb {
+pub fn sample(cells: &[[f32; 3]], spot: Spot, index: usize) -> Rgb {
     let (x, y) = if spot.round || (spot.y - 0.5).abs() > 0.001 { (spot.x, spot.y) } else { (spot.along, if index % 2 == 0 { 0.8 } else { 0.2 }) };
     let (column, row) = ((x * (WIDE - 1) as f32).round() as usize, (y * (HIGH - 1) as f32).round() as usize);
     let mut sum = [0.; 3];
@@ -363,6 +594,14 @@ fn paint_one(look: &Look, stage: &Stage, spot: Spot, number: usize) -> Rgb {
             let flash = if strike { (-age * 9.).exp() * (0.6 + 0.4 * (age * 60.).sin().abs()) } else { 0. };
             first.scale(0.25 + 0.2 * noise(chain * 3., (beat % 4096.) as f32)).mix(second, flash)
         }
+        Effect::Screen if spot.round => {
+            let mut sum = [0.; 3];
+            for (reach, weight) in [(1., 0.5), (0.6, 0.3), (0.2, 0.2)] {
+                let Rgb(r, g, b) = sample(&senses.screen, Spot { x: 0.5 + (spot.x - 0.5) * reach, y: 0.5 + (spot.y - 0.5) * reach, ..spot }, stage.index);
+                [r, g, b].iter().zip(&mut sum).for_each(|(c, total)| *total += *c as f32 / 255. * weight);
+            }
+            solid(sum)
+        }
         Effect::Screen => sample(&senses.screen, spot, stage.index),
         Effect::Spectrum => {
             let place = chain.rem_euclid(1.);
@@ -425,6 +664,7 @@ fn paint_one(look: &Look, stage: &Stage, spot: Spot, number: usize) -> Rgb {
             let arms = 1. + ((1. - size) * 4.).round();
             blend(colors, angle * arms - turn * 3. + shift, true)
         }
+        other => View { colors, senses, spot, clock, time: stage.time, chain, local, shift, size, index: stage.index, number, seed }.draw(other),
     }
 }
 
@@ -470,7 +710,7 @@ mod tests {
 
     #[test]
     fn every_effect_draws_on_every_shape() {
-        let senses = Senses { bands: [0.7; BANDS], level: 0.8, bass: 0.9, load: 0.5, screen: vec![[0.5, 0.2, 0.9]; WIDE * HIGH], ..Default::default() };
+        let senses = Senses { bands: [0.7; BANDS], level: 0.8, bass: 0.9, load: 0.5, screen: vec![[0.5, 0.2, 0.9]; WIDE * HIGH], tones: [Tone { color: [0.5, 0.2, 0.9], share: 0.25 }; TONES], mood: [0.5, 0.2, 0.9], ..Default::default() };
         for (effect, name, _) in Effect::ALL {
             for colors in [effect.palette(), vec![Rgb::hex(0xff0000)]] {
                 for size in [0., 0.5, 1.] {
@@ -493,19 +733,25 @@ mod tests {
     #[test]
     fn moving_effects_have_no_jumps() {
         let senses = Senses::default();
-        for effect in [Effect::Rainbow, Effect::Wave, Effect::Breathe, Effect::Cycle, Effect::Aurora, Effect::Plasma, Effect::Fire, Effect::Scanner, Effect::Ocean, Effect::Lava, Effect::Pinwheel, Effect::Candle] {
+        let mut rough = vec![];
+        for effect in [Effect::Rainbow, Effect::Wave, Effect::Breathe, Effect::Cycle, Effect::Aurora, Effect::Plasma, Effect::Fire, Effect::Scanner, Effect::Ocean, Effect::Lava, Effect::Pinwheel, Effect::Candle].into_iter().chain(Effect::ALL.iter().map(|e| e.0).filter(|e| e.fresh() && e.family() == Family::Calm)) {
             let look = Look { effect, colors: effect.palette(), ..Default::default() };
             let spots = spots(&Shape::Ring, 16);
             let mut last: Option<Vec<Rgb>> = None;
+            let mut worst = 0;
             for step in 0..2400 {
                 let mut out = vec![Rgb::BLACK; 16];
                 paint(&look, &Stage { time: 5000. + step as f64 / 120., senses: &senses, index: 0, total: 1, leds: 16 }, &spots, &mut out);
                 if let Some(last) = &last {
                     let jump = out.iter().zip(last).map(|(a, b)| a.0.abs_diff(b.0).max(a.1.abs_diff(b.1)).max(a.2.abs_diff(b.2))).max().unwrap();
-                    assert!(jump < 48, "{effect:?} {jump} at {step}");
+                    worst = worst.max(jump);
                 }
                 last = Some(out);
             }
+            if worst >= 48 {
+                rough.push((effect, worst));
+            }
         }
+        assert!(rough.is_empty(), "{rough:?}");
     }
 }

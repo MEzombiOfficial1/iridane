@@ -4,6 +4,7 @@ pub mod device;
 pub mod drivers;
 pub mod effects;
 pub mod engine;
+pub mod eye;
 pub mod games;
 mod graphics;
 pub mod heat;
@@ -12,6 +13,7 @@ mod picture;
 pub mod plan;
 pub mod screen;
 pub mod senses;
+mod shows;
 pub mod system;
 pub mod update;
 

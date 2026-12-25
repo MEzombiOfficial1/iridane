@@ -1,13 +1,14 @@
 use crate::draw::{band, between, color};
-use crate::glass::{button, segmented, slider, switch, Kind};
+use crate::glass::{button, switch, Kind};
 use crate::look::{card, row, small, title};
+use crate::monitors::range;
 use crate::App;
 use eframe::egui::*;
-use lights::effects::{Effect, HIGH, WIDE};
+use lights::effects::Effect;
 
 impl App {
     fn begin(&mut self, ui: &mut Ui, name: &str, effect: Effect) {
-        let on = self.uses(effect);
+        let on = self.targets.iter().any(|t| t.look.effect == effect || effect.sees() && t.look.effect.sees() || effect.hears() && t.look.effect.hears());
         ui.horizontal(|ui| {
             title(ui, name);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -26,30 +27,23 @@ impl App {
         ui.label(RichText::new("Sync").size(24.));
         card(ui, c, |ui| {
             self.begin(ui, "Screen", Effect::Screen);
-            if self.uses(Effect::Screen) {
-                self.picture(ui);
-            }
-            if self.monitors > 1 {
-                let count = self.monitors.min(5);
-                let names: Vec<String> = (1..=count).map(|n| n.to_string()).collect();
-                row(ui, "Monitor", |ui| {
-                    if let Some(at) = segmented(ui, self.config.sync.monitor.min(count - 1), &names.iter().map(String::as_str).collect::<Vec<_>>(), "Monitor") {
-                        self.config.sync.monitor = at;
-                    }
-                });
+            let live = self.targets.iter().any(|t| t.look.effect.sees());
+            self.monitors(ui, 150., live);
+            if live {
+                self.tones(ui);
             }
             let sync = &mut self.config.sync;
-            range(ui, "Saturation", &mut sync.saturation, 0.0..=2.5);
-            range(ui, "Smoothness", &mut sync.screen_smooth, 0.0..=1.0);
+            range(ui, 170., "Saturation", &mut sync.saturation, 0.0..=2.5);
+            range(ui, 170., "Smoothness", &mut sync.screen_smooth, 0.0..=1.0);
         });
         card(ui, c, |ui| {
             self.begin(ui, "Music", Effect::Spectrum);
-            if [Effect::Spectrum, Effect::Beat, Effect::Meter].iter().any(|e| self.uses(*e)) {
+            if self.targets.iter().any(|t| t.look.effect.hears()) {
                 self.bars(ui);
             }
             let sync = &mut self.config.sync;
-            range(ui, "Sensitivity", &mut sync.gain, 0.2..=3.0);
-            range(ui, "Smoothness ", &mut sync.music_smooth, 0.0..=1.0);
+            range(ui, 170., "Sensitivity", &mut sync.gain, 0.2..=3.0);
+            range(ui, 170., "Smoothness ", &mut sync.music_smooth, 0.0..=1.0);
         });
         card(ui, c, |ui| {
             title(ui, "Games");
@@ -95,29 +89,6 @@ impl App {
         });
     }
 
-    fn picture(&self, ui: &mut Ui) {
-        let (space, _) = ui.allocate_exact_size(vec2(ui.available_width(), 132.), Sense::hover());
-        let r = Rect::from_center_size(space.center(), vec2(214., 120.));
-        let mut mesh = Mesh::default();
-        for y in 0..HIGH {
-            for x in 0..WIDE {
-                let [red, green, blue] = self.senses.screen[y * WIDE + x].map(|c| (c * 255.) as u8);
-                let part = vec2(x as f32 / (WIDE - 1) as f32, y as f32 / (HIGH - 1) as f32);
-                mesh.colored_vertex(r.min + part * r.size(), Color32::from_rgb(red, green, blue));
-            }
-        }
-        for y in 0..HIGH as u32 - 1 {
-            for x in 0..WIDE as u32 - 1 {
-                let at = y * WIDE as u32 + x;
-                mesh.add_triangle(at, at + 1, at + WIDE as u32);
-                mesh.add_triangle(at + 1, at + WIDE as u32 + 1, at + WIDE as u32);
-            }
-        }
-        ui.painter().add(Shape::mesh(mesh));
-        ui.painter().rect_stroke(r.expand(5.), 9, Stroke::new(5_f32, self.colors.card()), StrokeKind::Inside);
-        ui.painter().rect_stroke(r.expand(1.), 6, Stroke::new(2_f32, self.colors.edge), StrokeKind::Outside);
-    }
-
     fn bars(&self, ui: &mut Ui) {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 84.), Sense::hover());
         let palette = Effect::Spectrum.palette();
@@ -130,13 +101,4 @@ impl App {
             band(ui.painter(), bar, 5., |_| tint.gamma_multiply(0.35 + 0.65 * value));
         }
     }
-}
-
-fn range(ui: &mut Ui, name: &str, value: &mut f32, range: std::ops::RangeInclusive<f64>) {
-    row(ui, name.trim_end(), |ui| {
-        let mut now = *value as f64;
-        if slider(ui, 170., &mut now, range, 0.01, name).changed() {
-            *value = now as f32;
-        }
-    });
 }

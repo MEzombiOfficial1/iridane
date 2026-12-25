@@ -7,7 +7,7 @@ use crate::{icons, App};
 use eframe::egui::*;
 use lights::config::{Look, Preset};
 use lights::device::Shape;
-use lights::effects::{paint, spots, Effect, Family, Stage};
+use lights::effects::{paint, spots, Effect, Family, Senses, Stage};
 use lights::plan::Target;
 use lights::Rgb;
 
@@ -192,7 +192,9 @@ impl App {
             Effect::Picture if sample.file.is_empty() => (sample.effect, sample.colors) = (Effect::Plasma, Effect::Aurora.palette()),
             _ => {}
         }
-        paint(&sample, &Stage { time: self.desk.engine.time(), senses: &self.senses, index: 0, total: 1, leds: colors.len() }, &spots(&Shape::Line, colors.len()), &mut colors);
+        let time = self.desk.engine.time();
+        let example = (sample.effect.family() == Family::Live && !on).then(|| Senses::example(time));
+        paint(&sample, &Stage { time, senses: example.as_ref().unwrap_or(&self.senses), index: 0, total: 1, leds: colors.len() }, &spots(&Shape::Line, colors.len()), &mut colors);
         let bar = Rect::from_min_size(rect.min + vec2(10., 11.), vec2(wide - 20., 20.));
         band(ui.painter(), bar, 7., |t| mix(Color32::from_rgb(24, 24, 27), color(between(&colors, t, false)), 0.94));
         let clip = ui.painter().with_clip_rect(rect.shrink(6.).intersect(ui.clip_rect()));
@@ -287,7 +289,7 @@ impl App {
         if let Some(effect) = chosen {
             self.picker = None;
             self.edit(|look| {
-                if !look.effect.colored() || look.colors == look.effect.palette() || look.colors.is_empty() {
+                if effect.themed() || !look.effect.colored() || look.colors == look.effect.palette() || look.colors.is_empty() {
                     look.colors = effect.palette();
                 }
                 look.effect = effect;
@@ -341,6 +343,14 @@ impl App {
             });
         });
         ScrollArea::vertical().auto_shrink([false, false]).id_salt("controls").show(ui, |ui| {
+            if look.effect.sees() {
+                self.monitors(ui, 96., self.targets.iter().any(|t| t.look.effect.sees()));
+                self.tones(ui);
+                ui.add_space(4.);
+                let sync = &mut self.config.sync;
+                crate::monitors::range(ui, 150., "Saturation", &mut sync.saturation, 0.0..=2.5);
+                crate::monitors::range(ui, 150., "Smoothness", &mut sync.screen_smooth, 0.0..=1.0);
+            }
             if look.effect.colored() {
                 self.swatches(ui, &look);
                 self.palettes(ui);
@@ -377,6 +387,11 @@ impl App {
                         ui.add(Label::new(small(name.to_string_lossy(), c)).truncate());
                     }
                 });
+            }
+            if look.effect.hears() {
+                let sync = &mut self.config.sync;
+                crate::monitors::range(ui, 150., "Sensitivity", &mut sync.gain, 0.2..=3.0);
+                crate::monitors::range(ui, 150., "Smoothness", &mut sync.music_smooth, 0.0..=1.0);
             }
             if look.effect.timed() {
                 range(ui, self, "Speed", look.speed, |l, v| l.speed = v);
