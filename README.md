@@ -22,6 +22,7 @@ Close iCUE, Armoury Crate, MSI Center and similar apps first. Two programs writi
 - Your health, death and wins in Counter-Strike 2, Dota 2 and League of Legends, plus flashbangs, fire and the bomb timer in CS2
 - Profiles that switch when a program starts, playlists that change on a timer
 - Routines: a hotkey, a time, a program, idle or a locked PC can change the profile, the brightness or turn the lights off
+- One switch for all lights, and one for each fan, strip or device. Everything goes dark when the PC shuts down or sleeps.
 - Color tuning per device, for strips that look too green or too pink next to the rest
 - Dark and light theme, FPS lock, tray, start with Windows
 - Updates itself in the background. Press Restart To Update when it's ready.
@@ -61,6 +62,8 @@ Fans on a motherboard header can't tell the board how many LEDs they have, so yo
 So far only an MSI B550-A PRO has been tested on real hardware. The other drivers follow the known protocols but need people to try them. If yours misbehaves, open an issue with the output of `cargo run --example probe -p iridane-engine`.
 
 Iridane doesn't control fan speed.
+
+If something still glows after a shutdown, it went back to its own built-in effect. Turning on ErP in the BIOS cuts its standby power.
 
 If some LEDs keep an old color, check that no other RGB app or its background service is still running.
 

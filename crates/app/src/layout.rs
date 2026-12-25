@@ -109,6 +109,7 @@ impl App {
             let edge = mix(mix(c.edge, c.dim, f32::from(response.hovered()) * 0.6), c.accent, on);
             painter.add(Shape::convex_polygon(shape.clone(), Color32::from_rgb(20, 20, 23), Stroke::new(1. + 0.6 * on, edge)));
             target.paint(now, &self.senses, &mut colors);
+            let level = level * phase(ui.ctx(), ("glow", &target.key), !self.config.off.contains(&target.key));
             let reach = vec2(target.size[0], target.size[1]) * place.scale * TIGHT;
             let lit: Vec<(Pos2, lights::Rgb)> = target
                 .spots

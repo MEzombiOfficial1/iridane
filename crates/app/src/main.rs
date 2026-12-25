@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod automation;
+mod beat;
 mod bounds;
 mod butler;
 mod chrome;
@@ -104,6 +105,7 @@ impl App {
             _ => 0,
         };
         drag::smooth(window);
+        beat::watch(window);
         guard.listen(window);
         let config = Config::load(&folder());
         let waker = ctx.clone();
@@ -315,14 +317,14 @@ impl eframe::App for App {
             }
             cloak(self.window, false);
         }
-        let focused = ctx.input(|i| i.viewport().focused != Some(false));
+        let focused = pace::front(self.window);
         if focused && !self.focused && self.config.interface.updates {
             self.desk.updates.nudge();
         }
         self.focused = focused;
         let lock = self.config.interface.fps as f64;
         let quiet = !focused && !cfg!(feature = "trace");
-        self.pace.wait(ctx, if quiet { if lock > 0. { lock.min(30.) } else { 30. } } else { lock }, self.config.interface.calm, self.window);
+        self.pace.follow(ctx, if quiet { if lock > 0. { lock.min(30.) } else { 30. } } else { lock }, self.config.interface.calm, self.window);
         #[cfg(feature = "trace")]
         let begun = std::time::Instant::now();
         self.frame(ctx);
@@ -403,5 +405,5 @@ fn main() -> eframe::Result {
         vsync: false,
         ..Default::default()
     };
-    eframe::run_native("Iridane", options, Box::new(move |cc| Ok(Box::new(App::new(cc, &guard, quiet)))))
+    beat::run("Iridane", options, Box::new(move |cc| Ok(Box::new(App::new(cc, &guard, quiet)))))
 }

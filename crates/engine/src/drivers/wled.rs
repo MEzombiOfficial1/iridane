@@ -11,6 +11,7 @@ const PACKET: usize = 489;
 struct Wled {
     socket: UdpSocket,
     leds: usize,
+    seconds: u8,
 }
 
 pub fn open(address: &str) -> Outcome<Found> {
@@ -20,7 +21,7 @@ pub fn open(address: &str) -> Outcome<Found> {
     let target = text((host, PORT).to_socket_addrs())?.find(|a| a.is_ipv4()).ok_or("address not found")?;
     let socket = text(UdpSocket::bind("0.0.0.0:0"))?;
     text(socket.connect(target))?;
-    Ok(Found { id: format!("wled:{host}"), name: info["name"].as_str().unwrap_or("WLED").into(), kind: Kind::Strip, driver: Box::new(Wled { socket, leds }) })
+    Ok(Found { id: format!("wled:{host}"), name: info["name"].as_str().unwrap_or("WLED").into(), kind: Kind::Strip, driver: Box::new(Wled { socket, leds, seconds: 5 }) })
 }
 
 impl Driver for Wled {
@@ -31,11 +32,15 @@ impl Driver for Wled {
     fn write(&mut self, colors: &[Vec<Rgb>]) -> Outcome {
         for (index, part) in colors[0].chunks(PACKET).enumerate() {
             let [high, low] = ((index * PACKET) as u16).to_be_bytes();
-            let mut p = vec![4, 5, high, low];
+            let mut p = vec![4, self.seconds, high, low];
             p.extend(part.iter().flat_map(|c| [c.0, c.1, c.2]));
             text(self.socket.send(&p))?;
         }
         Ok(())
+    }
+
+    fn hold(&mut self, on: bool) {
+        self.seconds = if on { 255 } else { 5 };
     }
 
     fn gap(&self) -> Duration {

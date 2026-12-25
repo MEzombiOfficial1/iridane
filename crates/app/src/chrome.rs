@@ -69,7 +69,7 @@ impl App {
         let title = Rect::from_min_size(area.min, vec2(area.width(), 46.));
         let drag = ui.interact(title, Id::new("drag"), Sense::click_and_drag());
         if drag.drag_started() {
-            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+            crate::drag::begin(self.window);
         }
         if drag.double_clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));

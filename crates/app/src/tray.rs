@@ -96,7 +96,15 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
         WM_HOTKEY => ask(|b| b.hotkey(w.0)),
         WM_WTSSESSION_CHANGE if w.0 as u32 == WTS_SESSION_LOCK => ask(|b| b.lock(true)),
         WM_WTSSESSION_CHANGE if w.0 as u32 == WTS_SESSION_UNLOCK => ask(|b| b.lock(false)),
-        WM_POWERBROADCAST if w.0 as u32 == PBT_APMRESUMEAUTOMATIC => ask(|b| b.woke()),
+        WM_ENDSESSION if w.0 != 0 => {
+            desk.settle(true);
+            desk.dark(true);
+        }
+        WM_POWERBROADCAST if w.0 as u32 == PBT_APMSUSPEND => desk.dark(true),
+        WM_POWERBROADCAST if w.0 as u32 == PBT_APMRESUMEAUTOMATIC => {
+            desk.dark(false);
+            ask(|b| b.woke());
+        }
         WM_POWERBROADCAST if w.0 as u32 == PBT_POWERSETTINGCHANGE && l.0 != 0 => {
             let setting = &*(l.0 as *const POWERBROADCAST_SETTING);
             if setting.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {

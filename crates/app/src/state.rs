@@ -62,6 +62,12 @@ impl Desk {
         }
     }
 
+    pub fn dark(&self, on: bool) {
+        if !on || self.config().rest.shutdown {
+            self.engine.dark(on);
+        }
+    }
+
     pub fn refuse(&self, keys: Vec<(u32, u32)>) {
         *self.refused.lock().unwrap() = keys;
     }

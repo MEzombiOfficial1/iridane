@@ -45,6 +45,7 @@ layout(location = 0, index = 1) out vec4 cover;
 #define g_region V[13]
 #define g_sheet V[14].xy
 #define g_mode V[14].z
+#define g_solid V[14].w
 
 vec2 place(vec2 p) {
     vec2 q = clamp(p - g_region.xy, vec2(0.5), g_region.zw - 0.5);
@@ -191,56 +192,59 @@ vec4 shade(vec2 p) {
         float corner = g_dispersion * 2.0 * n.x * n.y * g_tint.y;
         vec2 base = g_origin + (p - g_origin) / max(g_magnify, 0.05);
         float side = n.x * n.x * n.x * n.x;
-        float shift = lens(depth, side, 0.0);
-        float foot = abs(1.0 - lens(depth + 0.5, side, 0.0) + lens(max(depth - 0.5, 0.0), side, 0.0));
-        float blur = g_blur * mix(0.45, 1.0, smoothstep(0.0, max(g_inner_height, 1.0), depth));
+        vec3 c = g_color.rgb;
+        float through = 0.0;
+        if (g_solid < 0.5) {
+            float shift = lens(depth, side, 0.0);
+            float foot = abs(1.0 - lens(depth + 0.5, side, 0.0) + lens(max(depth - 0.5, 0.0), side, 0.0));
+            float blur = g_blur * mix(0.45, 1.0, smoothstep(0.0, max(g_inner_height, 1.0), depth));
 
-        vec3 c;
-        float spread = abs(shift * dispersion) + abs(corner) * 4.0 * step(depth, max(g_pinch_width, g_inner_height));
-                if (blur < 3.0 && (spread > 0.35 || foot > 1.3)) {
-            vec3 sum = vec3(0.0);
-            vec3 wsum = vec3(0.0);
-            float rr = max((blur < 1.2 ? 0.0 : blur), min(foot * 0.09, 2.0));
-            int steps = (abs(corner) > 0.1 ? 16 : 8);
-            for (int i = 0; i < steps; i++) {
-                float t = (float(i) + 0.5) / float(steps);
-                float sub = (float((i * 5 + 2) % steps) + 0.5) / float(steps) - 0.5;
-                vec3 w = max(vec3(1.0) - abs(vec3(t) - vec3(0.0, 0.5, 1.0)) * 1.9, vec3(0.0));
-                float hue = 1.0 - 2.0 * t;
-                float k = lens(max(depth + sub, 0.0), side, corner * hue) * (1.0 + dispersion * hue) - sub;
-                sum += sample_bg(base + n * k, rr) * w;
-                wsum += w;
-            }
-            c = sum / wsum;
-        } else {
-            blur = max(blur, min((foot - 1.0) * 0.4, 6.0));
-            if (spread > 0.35) {
-                c.r = sample_bg(base + n * shift * (1.0 + dispersion), blur).r;
-                c.g = sample_bg(base + n * shift, blur).g;
-                c.b = sample_bg(base + n * shift * (1.0 - dispersion), blur).b;
+            float spread = abs(shift * dispersion) + abs(corner) * 4.0 * step(depth, max(g_pinch_width, g_inner_height));
+            if (blur < 3.0 && (spread > 0.35 || foot > 1.3)) {
+                vec3 sum = vec3(0.0);
+                vec3 wsum = vec3(0.0);
+                float rr = max((blur < 1.2 ? 0.0 : blur), min(foot * 0.09, 2.0));
+                int steps = (abs(corner) > 0.1 ? 16 : 8);
+                for (int i = 0; i < steps; i++) {
+                    float t = (float(i) + 0.5) / float(steps);
+                    float sub = (float((i * 5 + 2) % steps) + 0.5) / float(steps) - 0.5;
+                    vec3 w = max(vec3(1.0) - abs(vec3(t) - vec3(0.0, 0.5, 1.0)) * 1.9, vec3(0.0));
+                    float hue = 1.0 - 2.0 * t;
+                    float k = lens(max(depth + sub, 0.0), side, corner * hue) * (1.0 + dispersion * hue) - sub;
+                    sum += sample_bg(base + n * k, rr) * w;
+                    wsum += w;
+                }
+                c = sum / wsum;
             } else {
-                c = sample_bg(base + n * shift, blur);
+                blur = max(blur, min((foot - 1.0) * 0.4, 6.0));
+                if (spread > 0.35) {
+                    c.r = sample_bg(base + n * shift * (1.0 + dispersion), blur).r;
+                    c.g = sample_bg(base + n * shift, blur).g;
+                    c.b = sample_bg(base + n * shift * (1.0 - dispersion), blur).b;
+                } else {
+                    c = sample_bg(base + n * shift, blur);
+                }
             }
-        }
-        if (g_light_spill > 0.0) {
-            float e = g_light_spill * (1.0 - 0.5 * g_tint.z) * exp(-depth / max(g_inner_height * 0.8, 1.0));
-            if (e > 0.008) {
-                vec2 q = p + n * (g_inner_height * 0.8 + 6.0 * g_ppp);
-                c = mix(c, vibrance(sample_wide(q, 14.0 * g_ppp), 1.5), e);
+            if (g_light_spill > 0.0) {
+                float e = g_light_spill * (1.0 - 0.5 * g_tint.z) * exp(-depth / max(g_inner_height * 0.8, 1.0));
+                if (e > 0.008) {
+                    vec2 q = p + n * (g_inner_height * 0.8 + 6.0 * g_ppp);
+                    c = mix(c, vibrance(sample_wide(q, 14.0 * g_ppp), 1.5), e);
+                }
             }
-        }
-        c = vibrance(c, mix(1.0, g_saturation, op));
-        float lum = luma(c);
-        float lo = mix(0.0, g_face_lo, op);
-        float hi = mix(1.0, g_face_hi, op);
-        c = vec3(lo) + c * (hi - lo);
-        float through = (1.0 - seen(base + n * shift, blur)) * (hi - lo);
+            c = vibrance(c, mix(1.0, g_saturation, op));
+            float lum = luma(c);
+            float lo = mix(0.0, g_face_lo, op);
+            float hi = mix(1.0, g_face_hi, op);
+            c = vec3(lo) + c * (hi - lo);
+            through = (1.0 - seen(base + n * shift, blur)) * (hi - lo);
 
-        float ta = g_color.a * op;
-        if (ta > 0.0) {
-            vec3 toned = g_color.rgb * (0.86 + 0.26 * lum) + vec3(0.05 * lum);
-            c = mix(c, mix(g_color.rgb, toned, g_tint.a), ta);
-            through *= 1.0 - ta;
+            float ta = g_color.a * op;
+            if (ta > 0.0) {
+                vec3 toned = g_color.rgb * (0.86 + 0.26 * lum) + vec3(0.05 * lum);
+                c = mix(c, mix(g_color.rgb, toned, g_tint.a), ta);
+                through *= 1.0 - ta;
+            }
         }
         float body = max(min(f_half * 0.95, 34.0 * g_ppp), 1.0);
         float e = 1.0 - smoothstep(0.0, body, depth);

@@ -1,4 +1,4 @@
-use crate::glass::slider;
+use crate::glass::{slider, switch};
 use crate::look::small;
 use crate::motion::{entrance, mix, phase, Animated};
 use crate::{icons, App, Page};
@@ -56,8 +56,19 @@ impl App {
             ui.label(small("Profiles", c));
         });
         ui.add_space(2.);
-        let room = ui.available_height() - 66.;
+        let room = ui.available_height() - 104.;
         ScrollArea::vertical().auto_shrink([false, false]).max_height(room).show(ui, |ui| self.profiles(ui));
+        ui.horizontal(|ui| {
+            ui.set_max_width(198.);
+            ui.add_space(8.);
+            ui.label(small("Lights", c));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if switch(ui, self.config.on, "Lights") {
+                    self.config.on = !self.config.on;
+                }
+            });
+        });
+        ui.add_space(4.);
         ui.horizontal(|ui| {
             ui.add_space(8.);
             ui.label(small("Brightness", c));

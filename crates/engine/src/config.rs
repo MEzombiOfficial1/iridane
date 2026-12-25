@@ -187,11 +187,12 @@ pub struct Rest {
     pub minutes: u32,
     pub locked: bool,
     pub display: bool,
+    pub shutdown: bool,
 }
 
 impl Default for Rest {
     fn default() -> Self {
-        Self { idle: false, minutes: 10, locked: false, display: true }
+        Self { idle: false, minutes: 10, locked: false, display: true, shutdown: true }
     }
 }
 
@@ -271,6 +272,7 @@ pub struct Config {
     pub profiles: Vec<Profile>,
     pub headers: BTreeMap<String, Header>,
     pub hidden: BTreeSet<String>,
+    pub off: BTreeSet<String>,
     pub sync: Sync,
     pub games: Games,
     pub rules: Vec<Rule>,
@@ -296,6 +298,7 @@ impl Default for Config {
             profiles: vec![Profile { name: "Main".into(), ..Default::default() }],
             headers: BTreeMap::new(),
             hidden: BTreeSet::new(),
+            off: BTreeSet::new(),
             sync: Sync::default(),
             games: Games::default(),
             rules: vec![],

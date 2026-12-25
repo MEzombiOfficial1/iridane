@@ -134,7 +134,7 @@ impl App {
                     ui.add(DragValue::new(&mut rest.minutes).range(1..=240).speed(0.1).suffix(" min"));
                 }
             });
-            for (name, on) in [("When the PC is locked", &mut rest.locked), ("When the screen turns off", &mut rest.display)] {
+            for (name, on) in [("When the PC is locked", &mut rest.locked), ("When the screen turns off", &mut rest.display), ("When the PC turns off", &mut rest.shutdown)] {
                 row(ui, name, |ui| {
                     if switch(ui, *on, name) {
                         *on = !*on;

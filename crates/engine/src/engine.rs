@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::device::{Driver, Found, Rgb};
+use crate::device::{Driver, Found, Rgb, Zone};
 use crate::drivers::{self, openrgb, wled};
 use crate::effects::{Effect, Senses};
 use crate::games::{self, Match, Report, Story};
@@ -16,6 +16,7 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::*;
 const REFRESH: Duration = Duration::from_secs(3);
 const PATIENCE: u32 = 6;
 const FLASH: f64 = 4.;
+const BLACKOUT: Duration = Duration::from_millis(2500);
 
 const RIVALS: [(&str, &str); 14] = [
     ("icue.exe", "iCUE"),
@@ -43,6 +44,7 @@ enum Message {
     Flash(String),
     Rest(bool),
     Gauge(bool),
+    Dark(bool, Sender<()>),
     Quit,
 }
 
@@ -84,7 +86,8 @@ pub struct Engine {
 enum Order {
     Show(Vec<Vec<Rgb>>),
     Renew,
-    Stop,
+    Dark(Sender<()>),
+    Stop { dark: bool },
 }
 
 fn signal(until: f64, time: f64) -> Rgb {
@@ -96,6 +99,20 @@ fn padded(colors: &[Rgb], leds: usize) -> Vec<Rgb> {
     let mut whole = colors.to_vec();
     whole.resize(leds.max(colors.len()), Rgb::BLACK);
     whole
+}
+
+fn blackout(driver: &mut dyn Driver, zones: &[Zone]) {
+    let frame: Vec<Vec<Rgb>> = zones.iter().map(|zone| vec![Rgb::BLACK; zone.leds]).collect();
+    let mut left = 2;
+    driver.hold(true);
+    for _ in 0..PATIENCE {
+        left -= driver.write(&frame).is_ok() as u32;
+        std::thread::sleep(driver.gap());
+        if left == 0 {
+            break;
+        }
+    }
+    driver.hold(false);
 }
 
 struct Worker {
@@ -128,7 +145,13 @@ impl Worker {
                         sent = None;
                         continue;
                     }
-                    Order::Stop => break driver.release(),
+                    Order::Dark(_done) => {
+                        blackout(&mut *driver, &zones);
+                        sent = None;
+                        continue;
+                    }
+                    Order::Stop { dark: true } => break blackout(&mut *driver, &zones),
+                    Order::Stop { dark: false } => break driver.release(),
                 };
                 if frame == last && sent.is_some_and(|t| t.elapsed() < REFRESH) {
                     continue;
@@ -165,7 +188,7 @@ impl Worker {
     fn post(&self, order: Order) {
         let (lock, ready) = &*self.mailbox;
         let mut held = lock.lock().unwrap();
-        if !matches!((&*held, &order), (Some(Order::Stop | Order::Renew), Order::Show(_))) {
+        if !matches!((&*held, &order), (Some(Order::Stop { .. } | Order::Renew | Order::Dark(_)), Order::Show(_))) {
             *held = Some(order);
             ready.notify_one();
         }
@@ -191,6 +214,7 @@ struct Runtime {
     scanning: bool,
     again: bool,
     gauge: bool,
+    dark: bool,
     league: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -263,7 +287,7 @@ impl Runtime {
     fn remove(&mut self, id: &str) {
         self.devices.retain(|d| d.id != id);
         if let Some(worker) = self.workers.remove(id) {
-            worker.post(Order::Stop);
+            worker.post(Order::Stop { dark: false });
         }
         self.publish();
     }
@@ -321,6 +345,12 @@ impl Runtime {
             Message::Gauge(on) => {
                 self.gauge = on;
                 self.arrange();
+            }
+            Message::Dark(on, done) => {
+                self.dark = on;
+                if on {
+                    self.workers.values().for_each(|w| w.post(Order::Dark(done.clone())));
+                }
             }
             Message::Flash(key) => *self.shared.flash.lock().unwrap() = Some((key, time + FLASH)),
             Message::Config(config) => {
@@ -400,7 +430,7 @@ impl Runtime {
             if let Some((_, color)) = blink.as_ref().filter(|(key, _)| *key == target.key) {
                 colors.fill(*color);
             }
-            let level = if self.config.on && !resting { self.config.brightness } else { 0. };
+            let level = if self.config.on && !resting && !self.config.off.contains(&target.key) { self.config.brightness } else { 0. };
             let order = if device.zones[target.zone].header { target.part.and_then(|p| p.order).unwrap_or_else(|| header(&self.config, &zone_key(device, target.zone)).order) } else { Default::default() };
             let zone = &mut frames[target.device][target.zone];
             zone.resize(target.start, Rgb::BLACK);
@@ -431,14 +461,19 @@ impl Runtime {
         loop {
             while let Ok(message) = self.receiver.try_recv() {
                 if !self.take(message, begun.elapsed().as_secs_f64()) {
+                    let dark = self.dark || !self.config.on;
                     for worker in self.workers.values() {
-                        worker.post(Order::Stop);
+                        worker.post(Order::Stop { dark });
                     }
                     for (_, worker) in self.workers.drain() {
                         let _ = worker.thread.join();
                     }
                     return;
                 }
+            }
+            if self.dark {
+                std::thread::sleep(Duration::from_millis(30));
+                continue;
             }
             let now = Instant::now();
             let gap = now - last;
@@ -551,6 +586,7 @@ impl Engine {
             scanning: false,
             again: false,
             gauge: false,
+            dark: false,
             league,
         };
         let watch = notify(&sender);
@@ -568,6 +604,12 @@ impl Engine {
 
     pub fn rest(&self, on: bool) {
         let _ = self.sender.send(Message::Rest(on));
+    }
+
+    pub fn dark(&self, on: bool) {
+        let (done, wait) = channel();
+        let _ = self.sender.send(Message::Dark(on, done));
+        let _ = wait.recv_timeout(BLACKOUT);
     }
 
     pub fn gauge(&self, on: bool) {
@@ -621,7 +663,7 @@ impl Drop for Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device::{Outcome, Shape, Zone};
+    use crate::device::{Outcome, Shape};
 
     #[derive(Default)]
     struct Log {
@@ -658,10 +700,28 @@ mod tests {
             worker.post(Order::Show(vec![vec![color; 4]]));
             std::thread::sleep(Duration::from_millis(60));
         }
-        worker.post(Order::Stop);
+        worker.post(Order::Stop { dark: false });
         worker.thread.join().unwrap();
         let log = log.lock().unwrap();
         assert_eq!((log.frames.len(), log.released), (2, true));
+    }
+
+    #[test]
+    fn going_dark_wins_over_colors_and_never_hands_back() {
+        let log = Arc::new(Mutex::new(Log::default()));
+        let (sender, _keep) = channel();
+        let worker = Worker::start("x".into(), Box::new(Fake(log.clone())), sender);
+        worker.post(Order::Show(vec![vec![Rgb::WHITE; 4]]));
+        std::thread::sleep(Duration::from_millis(60));
+        let (done, wait) = channel::<()>();
+        worker.post(Order::Dark(done));
+        worker.post(Order::Show(vec![vec![Rgb::WHITE; 4]]));
+        assert_eq!(wait.recv_timeout(Duration::from_secs(2)), Err(std::sync::mpsc::RecvTimeoutError::Disconnected));
+        worker.post(Order::Stop { dark: true });
+        worker.thread.join().unwrap();
+        let log = log.lock().unwrap();
+        assert_eq!(log.frames.last().unwrap()[0], [Rgb::BLACK; 4]);
+        assert!(!log.released);
     }
 
     #[test]
@@ -673,7 +733,7 @@ mod tests {
             worker.post(Order::Show(vec![vec![color; count]]));
             std::thread::sleep(Duration::from_millis(60));
         }
-        worker.post(Order::Stop);
+        worker.post(Order::Stop { dark: false });
         worker.thread.join().unwrap();
         let sizes: Vec<usize> = log.lock().unwrap().frames.iter().map(|f| f[0].len()).collect();
         assert_eq!(sizes, [4, 2, 4]);

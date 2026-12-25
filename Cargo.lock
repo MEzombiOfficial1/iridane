@@ -1265,7 +1265,7 @@ dependencies = [
 
 [[package]]
 name = "iridane"
-version = "1.1.0"
+version = "1.1.3"
 dependencies = [
  "eframe",
  "iridane-engine",
@@ -1275,11 +1275,12 @@ dependencies = [
  "serde_json",
  "sha2",
  "windows",
+ "winit",
 ]
 
 [[package]]
 name = "iridane-engine"
-version = "1.1.0"
+version = "1.1.3"
 dependencies = [
  "hidapi",
  "image",
@@ -1291,7 +1292,7 @@ dependencies = [
 
 [[package]]
 name = "iridane-setup"
-version = "1.1.0"
+version = "1.1.3"
 dependencies = [
  "ab_glyph",
  "miniz_oxide 0.8.9",

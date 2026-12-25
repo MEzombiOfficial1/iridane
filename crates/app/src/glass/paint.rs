@@ -68,6 +68,15 @@ impl Op {
         }
     }
 
+    fn solid(&self) -> bool {
+        match self {
+            Op::Fill(..) => true,
+            Op::Glass(Glass { material: m, presence, .. }) => {
+                m.tint.is_some_and(|t| t.a * presence >= 1.) && m.tint_follow == 0. && m.dark_edge <= 0. && m.shadow_tint <= 0.
+            }
+        }
+    }
+
     fn values(&self, s: f32) -> [[f32; 4]; 13] {
         let (rect, corner) = match self {
             Op::Fill(rect, corner, _) => (*rect, *corner),
@@ -211,10 +220,11 @@ impl Gpu {
         gl.enable(glow::BLEND);
         gl.blend_equation(glow::FUNC_ADD);
         gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC1_ALPHA);
-        for op in ops {
+        let clip = info.clip_rect_in_pixels();
+        for op in ops.iter().filter(|op| op.bounds().intersects(info.clip_rect)) {
             let values = op.values(s);
-            let mut extra = [[0., 0., 1., 1.], [1., 1., 1., 0.]];
-            if let Op::Glass(_) = op {
+            let mut extra = [[0., 0., 1., 1.], [1., 1., matches!(op, Op::Fill(..)) as u32 as f32, 1.]];
+            if !op.solid() {
                 let (levels, margin) = reach(&values, s);
                 let [cx, cy, hx, hy] = values[10];
                 let b = values[0];
@@ -248,7 +258,6 @@ impl Gpu {
                 extra = [[x0 as f32, y0 as f32, rw as f32, rh as f32], [self.size[0] as f32, self.size[1] as f32, 0., 0.]];
             }
             gl.viewport(0, 0, w, h);
-            let clip = info.clip_rect_in_pixels();
             gl.scissor(clip.left_px, clip.from_bottom_px, clip.width_px, clip.height_px);
             gl.use_program(Some(self.shade));
             gl.uniform_2_f32(self.at.window.as_ref(), w as f32, h as f32);

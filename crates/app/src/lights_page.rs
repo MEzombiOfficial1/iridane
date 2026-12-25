@@ -128,6 +128,7 @@ impl App {
                     if let Some((_, color)) = flashing.as_ref().filter(|(key, _)| *key == target.key) {
                         colors.fill(*color);
                     }
+                    let level = level * phase(ui.ctx(), ("glow", &target.key), !self.config.off.contains(&target.key));
                     colors.iter_mut().for_each(|c| *c = c.scale(level));
                     light(ui.painter(), rect, target, &colors, self.spin);
                     let text = pos2(rect.center().x, rect.bottom() + LABEL * 0.62);
@@ -313,6 +314,16 @@ impl App {
                 ui.label(RichText::new(name).size(17.));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let on = if self.selected.is_empty() { self.config.on } else { self.selected.iter().any(|k| !self.config.off.contains(k)) };
+                if switch(ui, on, "Lights") {
+                    if self.selected.is_empty() {
+                        self.config.on = !on;
+                    } else if on {
+                        self.config.off.extend(self.selected.iter().cloned());
+                    } else {
+                        self.config.off.retain(|k| !self.selected.contains(k));
+                    }
+                }
                 let own = self.selected.iter().any(|k| self.config.profile().own.contains_key(k));
                 if own && icons::button(ui, "RefreshCw", "Follow the others", 14., c.dim).clicked() {
                     for key in self.selected.clone() {
