@@ -5,11 +5,12 @@ use crate::{icons, App, Page};
 use eframe::egui::*;
 use lights::config::{Action, Config, Profile};
 
-const PAGES: [(Page, &str, &str); 6] = [
+const PAGES: [(Page, &str, &str); 7] = [
     (Page::Lights, "Lightbulb", "Lights"),
     (Page::Layout, "LayoutGrid", "Layout"),
     (Page::Sync, "AudioLines", "Sync"),
     (Page::Automation, "Clock", "Automation"),
+    (Page::Temps, "Thermometer", "Temps"),
     (Page::Devices, "Plug", "Devices"),
     (Page::Settings, "Settings2", "Settings"),
 ];

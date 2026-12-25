@@ -183,6 +183,12 @@ impl App {
                 if let Some(at) = gone {
                     now.parts.remove(at);
                 }
+                ui.add_space(4.);
+                row(ui, "Flicker fix", |ui| {
+                    if let Some(shift) = segmented(ui, now.shift.min(3) as usize, &["Off", "1", "2", "3"], "Flicker fix") {
+                        now.shift = shift as u8;
+                    }
+                });
             });
         });
         if now != before {

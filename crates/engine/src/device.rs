@@ -132,6 +132,24 @@ impl Zone {
 
 pub type Outcome<T = ()> = Result<T, String>;
 
+pub fn realign(colors: &mut [Rgb], shift: u8) {
+    if shift == 0 || shift > 7 {
+        return;
+    }
+    if let Some(first) = colors.first_mut() {
+        let most = 255 >> shift;
+        if first.1 > most {
+            *first = first.scale(most as f32 / first.1 as f32);
+        }
+    }
+    for at in 0..colors.len() {
+        let next = colors.get(at + 1).map_or(0, |c| c.1);
+        let Rgb(r, g, b) = colors[at];
+        let pull = |now: u8, after: u8| now << shift | after >> (8 - shift);
+        colors[at] = Rgb(pull(r, b), pull(g, r), pull(b, next));
+    }
+}
+
 pub trait Driver: Send {
     fn zones(&self) -> Vec<Zone>;
     fn write(&mut self, colors: &[Vec<Rgb>]) -> Outcome;
@@ -162,4 +180,17 @@ fn colors_survive_a_round_trip() {
         assert!(back.0.abs_diff(color.0) <= 1 && back.1.abs_diff(color.1) <= 1 && back.2.abs_diff(color.2) <= 1, "{color:?} {back:?}");
     }
     assert_eq!(Rgb(1, 2, 3).ordered(Order::Grb), Rgb(2, 1, 3));
+}
+
+#[test]
+fn realigned_colors_arrive_whole() {
+    for shift in 1..8 {
+        let wanted: Vec<Rgb> = (0..12).map(|i| if i == 0 { Rgb(9, 1, 200) } else { Rgb::hue(i as f32 / 12.) }).collect();
+        let mut sent = wanted.clone();
+        realign(&mut sent, shift);
+        let wire: Vec<u8> = sent.iter().flat_map(|c| [c.1, c.0, c.2]).collect();
+        let late: Vec<u8> = (0..wire.len()).map(|i| wire[i] >> shift | if i > 0 { wire[i - 1] << (8 - shift) } else { 0 }).collect();
+        let seen: Vec<Rgb> = late.chunks(3).map(|w| Rgb(w[1], w[0], w[2])).collect();
+        assert_eq!(seen, wanted);
+    }
 }

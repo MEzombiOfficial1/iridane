@@ -1,5 +1,5 @@
 use crate::config::Config;
-use crate::device::{Driver, Found, Rgb, Zone};
+use crate::device::{realign, Driver, Found, Rgb, Zone};
 use crate::drivers::{self, openrgb, wled};
 use crate::effects::{Effect, Senses};
 use crate::games::{self, Match, Report, Story};
@@ -441,8 +441,10 @@ impl Runtime {
             if self.config.hidden.contains(&device.id) {
                 continue;
             }
-            for (zone, colors) in device.zones.iter().zip(&mut frame) {
-                if !zone.header {
+            for (z, (zone, colors)) in device.zones.iter().zip(&mut frame).enumerate() {
+                if zone.header {
+                    realign(colors, header(&self.config, &zone_key(device, z)).shift);
+                } else {
                     colors.resize(zone.leds, Rgb::BLACK);
                 }
             }

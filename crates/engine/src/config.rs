@@ -68,11 +68,12 @@ impl Part {
 pub struct Header {
     pub parts: Vec<Part>,
     pub order: Order,
+    pub shift: u8,
 }
 
 impl Default for Header {
     fn default() -> Self {
-        Self { parts: vec![Part::new(PartKind::Strip, 40)], order: Order::Rgb }
+        Self { parts: vec![Part::new(PartKind::Strip, 40)], order: Order::Rgb, shift: 0 }
     }
 }
 
@@ -254,11 +255,12 @@ pub struct Interface {
     pub tray: bool,
     pub updates: bool,
     pub calm: bool,
+    pub placed: bool,
 }
 
 impl Default for Interface {
     fn default() -> Self {
-        Self { theme: "dark".into(), accent: None, scale: 1., fps: 0, reduced: false, sound: false, volume: 0.5, tray: true, updates: true, calm: true }
+        Self { theme: "dark".into(), accent: None, scale: 1., fps: 0, reduced: false, sound: false, volume: 0.5, tray: true, updates: true, calm: true, placed: false }
     }
 }
 
@@ -405,7 +407,7 @@ mod tests {
         let folder = place("saved");
         let mut config = Config::default();
         config.profile_mut().own.insert("a|0|1".into(), Look { effect: Effect::Comet, ..Default::default() });
-        config.headers.insert("a|0".into(), Header { parts: vec![Part { turn: 2, flip: true, ..Part::new(PartKind::Fan, 8) }; 3], order: Order::Grb });
+        config.headers.insert("a|0".into(), Header { parts: vec![Part { turn: 2, flip: true, ..Part::new(PartKind::Fan, 8) }; 3], order: Order::Grb, shift: 2 });
         config.save(&folder).unwrap();
         assert_eq!(Config::load(&folder), config);
         std::fs::remove_dir_all(folder).unwrap();

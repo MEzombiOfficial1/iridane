@@ -151,7 +151,8 @@ impl App {
             let brush = self.brush;
             let profile = self.config.profile_mut();
             let look = profile.own.entry(key).or_insert_with(|| profile.base.clone());
-            look.pixels.resize(count.max(look.pixels.len()), Rgb::BLACK);
+            let ground = look.colors.first().copied().unwrap_or(Rgb::WHITE);
+            look.pixels.resize(count.max(look.pixels.len()), ground);
             look.pixels[led] = look.colors.get(brush).or(look.colors.first()).copied().unwrap_or(Rgb::WHITE);
         }
         if let Some(key) = picked {
@@ -271,6 +272,8 @@ impl App {
                 });
             }
         });
+        chosen = chosen.filter(|effect| (*effect, look.effect) != (Effect::Paint, Effect::Paint));
+        let still = if chosen == Some(Effect::Paint) { self.still() } else { vec![] };
         if let Some(at) = gone {
             self.config.presets.remove(at);
         }
@@ -289,6 +292,11 @@ impl App {
                 }
                 look.effect = effect;
             });
+            for (key, pixels) in still {
+                let profile = self.config.profile_mut();
+                let look = profile.own.entry(key).or_insert_with(|| profile.base.clone());
+                (look.pixels, look.brightness) = (pixels, 1.);
+            }
         }
     }
 
@@ -457,6 +465,19 @@ impl App {
             self.picker = None;
             self.edit(|l| l.colors.clone_from(&colors));
         }
+    }
+
+    fn still(&self) -> Vec<(String, Vec<Rgb>)> {
+        let time = self.desk.engine.time();
+        let chosen = self.targets.iter().filter(|t| self.selected.is_empty() || self.selected.contains(&t.key));
+        let mut colors = vec![];
+        let shots = chosen.map(|t| {
+            t.paint(time, &self.senses, &mut colors);
+            let dark = colors.iter().all(|c| c.0.max(c.1).max(c.2) < 40);
+            let first = t.look.colors.first().copied().unwrap_or(Rgb::WHITE);
+            (t.key.clone(), if dark { vec![first; colors.len()] } else { colors.clone() })
+        });
+        shots.collect()
     }
 
     pub fn use_effect(&mut self, effect: Effect) {

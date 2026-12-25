@@ -6,6 +6,7 @@ pub mod effects;
 pub mod engine;
 pub mod games;
 mod graphics;
+pub mod heat;
 pub mod http;
 mod picture;
 pub mod plan;

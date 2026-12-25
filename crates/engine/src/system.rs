@@ -109,6 +109,11 @@ pub fn steam() -> Option<PathBuf> {
     read(HKEY_CURRENT_USER, &r"Software\Valve\Steam".into(), w!("SteamPath")).map(PathBuf::from)
 }
 
+pub fn installed() -> bool {
+    let home = std::env::var_os("LOCALAPPDATA").map(|f| PathBuf::from(f).join("Programs").join("Iridane"));
+    std::env::current_exe().ok().zip(home).is_some_and(|(me, home)| me.starts_with(home))
+}
+
 pub fn starts() -> bool {
     read(HKEY_CURRENT_USER, &unsafe { STARTUP.to_hstring() }.unwrap_or_default(), ENTRY).is_some()
 }

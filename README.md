@@ -23,6 +23,7 @@ Close iCUE, Armoury Crate, MSI Center and similar apps first. Two programs writi
 - Profiles that switch when a program starts, playlists that change on a timer
 - Routines: a hotkey, a time, a program, idle or a locked PC can change the profile, the brightness or turn the lights off
 - One switch for all lights, and one for each fan, strip or device. Everything goes dark when the PC shuts down or sleeps.
+- Temperatures of your graphics card and drives, with a graph. The CPU shows up while MSI Afterburner, Core Temp or HWiNFO is running.
 - Color tuning per device, for strips that look too green or too pink next to the rest
 - Dark and light theme, FPS lock, tray, start with Windows
 - Updates itself in the background. Press Restart To Update when it's ready.
@@ -39,6 +40,10 @@ Fans on a motherboard header can't tell the board how many LEDs they have, so yo
 2. Add one entry per fan, cooler or strip, in the order they are chained.
 3. Set the LED count of each. The entry blinks red, green, blue while you change it, so raise the number until the whole fan blinks.
 4. If the blinking starts with another color, change RGB until it goes red, green, blue. Parts on the same header can have different orders.
+
+Fans on a splitter count as one, because they all get the same signal.
+
+If a header flickers wildly on moving effects but looks calm on Static, try Flicker fix 1, 2 and 3 on it. Some fans read the signal a few bits late, and this sends it early to match.
 
 ![Devices](docs/fan-setup.png)
 
@@ -70,6 +75,8 @@ If some LEDs keep an old color, check that no other RGB app or its background se
 ## Anti-cheat
 
 The apps that get people in trouble usually install a kernel driver to reach the SMBus. Iridane doesn't have one. It runs as a normal user program, talks to USB devices through the Windows HID API, and never opens, reads or injects into a game. Game events come from the official Game State Integration in the Valve games and Riot's local Live Client API. Screen sync uses the Windows desktop duplication API.
+
+That's also why Iridane can't read the CPU temperature alone. The programs it gets it from do use drivers, so close them before playing if you worry about it.
 
 Nobody but the anti-cheat vendor can promise you won't be banned. OpenRGB itself does use a driver for RAM and graphics cards, so leave that switch off if you worry about it.
 

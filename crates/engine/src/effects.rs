@@ -387,7 +387,7 @@ fn paint_one(look: &Look, stage: &Stage, spot: Spot, number: usize) -> Rgb {
         Effect::Graphics => blend(colors, senses.graphics, false),
         Effect::Heat => blend(colors, (senses.heat - 35.) / 50., false),
         Effect::Daylight => daylight(senses.hour),
-        Effect::Paint => look.pixels.get(number).copied().unwrap_or(Rgb::BLACK),
+        Effect::Paint => look.pixels.get(number).copied().unwrap_or(first),
         Effect::Picture => Rgb::BLACK,
         Effect::Ocean => {
             let time = (clock * 1.5 % 4096.) as f32;
@@ -484,7 +484,7 @@ mod tests {
                             brightest = out.iter().map(|c| c.0.max(c.1).max(c.2)).fold(brightest, u8::max);
                         }
                     }
-                    assert_eq!(brightest > 60, !matches!(effect, Effect::Off | Effect::Paint | Effect::Picture), "{name} {brightest}");
+                    assert_eq!(brightest > 60, !matches!(effect, Effect::Off | Effect::Picture), "{name} {brightest}");
                 }
             }
         }

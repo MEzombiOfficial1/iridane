@@ -180,6 +180,7 @@ impl App {
                     match self.page {
                         Page::Sync => self.sync(ui),
                         Page::Automation => self.automation(ui),
+                        Page::Temps => self.temperatures(ui),
                         Page::Devices => self.hardware(ui),
                         _ => self.settings(ui),
                     }

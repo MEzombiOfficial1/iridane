@@ -23,6 +23,7 @@ mod sidebar;
 mod sound;
 mod state;
 mod sync;
+mod temps;
 mod tray;
 mod updates;
 
@@ -48,6 +49,7 @@ enum Page {
     Layout,
     Sync,
     Automation,
+    Temps,
     Devices,
     Settings,
 }
@@ -93,6 +95,7 @@ pub struct App {
     closing: bool,
     spin: f32,
     buffer: Vec<Rgb>,
+    temps: temps::Temps,
 }
 
 impl App {
@@ -107,7 +110,11 @@ impl App {
         drag::smooth(window);
         beat::watch(window);
         guard.listen(window);
-        let config = Config::load(&folder());
+        let mut config = Config::load(&folder());
+        if !config.interface.placed && lights::system::installed() {
+            config.interface.placed = lights::system::starts() || lights::system::start_with_windows(true).is_ok();
+            let _ = config.save(&folder());
+        }
         let waker = ctx.clone();
         let desk = Arc::new(Desk::new(config.clone(), move || waker.request_repaint()));
         tray::start(desk.clone(), window);
@@ -146,6 +153,7 @@ impl App {
             closing: false,
             spin: 0.,
             buffer: vec![],
+            temps: temps::Temps::start(ctx.clone()),
             settled: config.clone(),
             config,
             desk,
@@ -206,6 +214,7 @@ impl App {
         self.senses = self.desk.engine.senses();
         self.arrange();
         self.desk.gauge(self.page == Page::Sync);
+        self.temps.watch(self.page == Page::Temps && !self.pace.unseen(self.focused, self.window));
     }
 
     fn show_toast(&mut self, ctx: &Context) {
